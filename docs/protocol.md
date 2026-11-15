@@ -1,5 +1,10 @@
 # Protocol, Gateway and Journal
 
+The public matching-core C++ headers are located under
+`include/stock_exchange/matching_core/`. Implementation files remain under
+`src/matching_core/`. Code should include public headers through paths such as
+`<stock_exchange/matching_core/order.hpp>`.
+
 > **Draft. Not final.** Starting point and reference only. Field sizes, layouts and policies will change.
 > Related: [design.md](design.md).
 

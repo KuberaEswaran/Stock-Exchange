@@ -1,0 +1,20 @@
+#pragma once
+
+#include <stock_exchange/client/binary_frame_encoder.hpp>
+#include <stock_exchange/client/order_input_reader.hpp>
+
+namespace stock_exchange::client {
+
+class ClientOrderPipeline {
+public:
+    ClientOrderPipeline(OrderInputReader& input_reader,
+                        const BinaryFrameEncoder& frame_encoder);
+
+    BinaryFrame run();
+
+private:
+    OrderInputReader& input_reader;
+    const BinaryFrameEncoder& frame_encoder;
+};
+
+}  // namespace stock_exchange::client

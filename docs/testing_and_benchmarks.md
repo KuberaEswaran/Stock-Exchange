@@ -1,5 +1,9 @@
 # Testing and Benchmarks
 
+Tests should consume matching-core public headers from the `include/` tree,
+using paths such as `<stock_exchange/matching_core/order.hpp>`. Implementation
+files remain under `src/matching_core/`.
+
 > **Draft. Not final.** Starting point and reference only. Targets and methods will change.
 > Related: [design.md](design.md), [protocol.md](protocol.md).
 
