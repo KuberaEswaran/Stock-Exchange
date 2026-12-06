@@ -1,6 +1,6 @@
 #include <iostream>
 
-#include <stock_exchange/client/client_order_pipeline.hpp>
+#include <stock_exchange/client/application/client_order_pipeline.hpp>
 
 int main() {
     stock_exchange::client::OrderInputReader input_reader{std::cin, std::cout};

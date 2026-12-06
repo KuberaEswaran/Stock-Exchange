@@ -1,15 +1,14 @@
-# Client Order Flow and Entry-Point Refactor
+# Client Package Structure and TCP Client
 
 - [x] Task 1: Add `OrderInputReader::getInput`.
 - [x] Task 2: Add `BinaryFrameEncoder::encode`.
 - [x] Task 3: Introduce `ClientOrderPipeline`.
 - [x] Task 4: Make `main` a composition root.
-- [ ] Task 5: Add `TcpClient::connect` (future transport phase).
-- [ ] Task 6: Add `TcpClient::sendRequest` (future transport phase).
-- [ ] Task 7: Add `TcpClient::receiveResponse` (future transport phase).
-- [ ] Task 8: Add `ResponsePrinter::printResponse` (future response phase).
-- [ ] Task 9: Extend the client pipeline with transport and response stages
-      after their contracts are defined.
+- [x] Task 5: Move client files into responsibility packages.
+- [x] Task 6: Add simple TCP client types.
+- [x] Task 7: Implement connection and lifecycle.
+- [x] Task 8: Implement communication methods.
+- [ ] Task 9: Wire the client application.
 
 ## Checkpoint: Entry-point refactor
 
@@ -25,3 +24,10 @@
 - [x] `OrderRequest` does not contain networking or encoding logic.
 - [x] `ClientOrderPipeline` owns the input-to-encoding application flow.
 - [x] `client_main.cpp` is limited to composition-root responsibilities.
+
+## Planned client tree
+
+- `application`: orchestration and pipeline classes.
+- `cli`: terminal input parsing and the executable entry point.
+- `protocol`: order data and binary framing.
+- `transport`: one RAII TCP client, configuration, and error values.

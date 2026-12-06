@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <stock_exchange/client/binary_frame_encoder.hpp>
+#include <stock_exchange/client/protocol/binary_frame_encoder.hpp>
 
 namespace stock_exchange::client {
 namespace {

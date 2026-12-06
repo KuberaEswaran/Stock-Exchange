@@ -1,4 +1,4 @@
-#include <stock_exchange/client/binary_frame_encoder.hpp>
+#include <stock_exchange/client/protocol/binary_frame_encoder.hpp>
 
 namespace stock_exchange::client {
 namespace {
@@ -28,6 +28,7 @@ void appendUnsigned(BinaryFrame& binary_frame, std::uint64_t value,
 
 BinaryFrame BinaryFrameEncoder::encode(
     const OrderRequest& order_request) const {
+    
 
     // Frame length
     const std::uint16_t frame_length = static_cast<std::uint16_t>(
@@ -48,10 +49,10 @@ BinaryFrame BinaryFrameEncoder::encode(
     appendUnsigned(binary_frame,
                    static_cast<std::uint8_t>(order_request.side), 1);
     appendUnsigned(binary_frame, order_request.symbol, 4);
-    appendUnsigned(binary_frame, order_request.client_order_id, 8);
     appendUnsigned(binary_frame,
                    static_cast<std::uint64_t>(order_request.price), 8);
     appendUnsigned(binary_frame, order_request.quantity, 8);
+    appendUnsigned(binary_frame, order_request.client_order_id, 8);
 
     return binary_frame;
 }

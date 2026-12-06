@@ -1,4 +1,4 @@
-#include <stock_exchange/client/order_input_reader.hpp>
+#include <stock_exchange/client/cli/order_input_reader.hpp>
 
 #include <iostream>
 #include <stdexcept>

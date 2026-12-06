@@ -2,10 +2,16 @@ cmake_minimum_required(VERSION 3.23)
 
 project(stock_exchange LANGUAGES CXX)
 
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Stock Exchange supports Linux only")
+endif()
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(FetchContent)
+find_package(Threads REQUIRED)
 
 FetchContent_Declare(
     googletest
@@ -25,10 +31,11 @@ target_include_directories(matching_core
 )
 
 add_library(client_request
-    src/client/client_order_pipeline.cpp
-    src/client/order_request.cpp
-    src/client/order_input_reader.cpp
-    src/client/binary_frame_encoder.cpp
+    src/client/application/client_order_pipeline.cpp
+    src/client/cli/order_input_reader.cpp
+    src/client/protocol/order_request.cpp
+    src/client/protocol/binary_frame_encoder.cpp
+    src/client/transport/tcp_client.cpp
 )
 
 target_include_directories(client_request
@@ -66,7 +73,7 @@ include(GoogleTest)
 gtest_discover_tests(order_book_test)
 
 add_executable(client_order_request_test
-    tests/unit/client_order_request_test.cpp
+    tests/unit/client/protocol/client_order_request_test.cpp
 )
 
 target_link_libraries(client_order_request_test
@@ -78,7 +85,7 @@ target_link_libraries(client_order_request_test
 gtest_discover_tests(client_order_request_test)
 
 add_executable(order_input_reader_test
-    tests/unit/order_input_reader_test.cpp
+    tests/unit/client/cli/order_input_reader_test.cpp
 )
 
 target_link_libraries(order_input_reader_test
@@ -90,7 +97,7 @@ target_link_libraries(order_input_reader_test
 gtest_discover_tests(order_input_reader_test)
 
 add_executable(binary_frame_encoder_test
-    tests/unit/binary_frame_encoder_test.cpp
+    tests/unit/client/protocol/binary_frame_encoder_test.cpp
 )
 
 target_link_libraries(binary_frame_encoder_test
@@ -102,7 +109,7 @@ target_link_libraries(binary_frame_encoder_test
 gtest_discover_tests(binary_frame_encoder_test)
 
 add_executable(client_order_pipeline_test
-    tests/unit/client_order_pipeline_test.cpp
+    tests/unit/client/application/client_order_pipeline_test.cpp
 )
 
 target_link_libraries(client_order_pipeline_test
@@ -112,3 +119,16 @@ target_link_libraries(client_order_pipeline_test
 )
 
 gtest_discover_tests(client_order_pipeline_test)
+
+add_executable(tcp_client_test
+    tests/unit/client/transport/tcp_client_test.cpp
+)
+
+target_link_libraries(tcp_client_test
+    PRIVATE
+        client_request
+        GTest::gtest_main
+        Threads::Threads
+)
+
+gtest_discover_tests(tcp_client_test)

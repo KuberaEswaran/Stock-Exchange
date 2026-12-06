@@ -1,7 +1,7 @@
 #pragma once
 
-#include <stock_exchange/client/binary_frame_encoder.hpp>
-#include <stock_exchange/client/order_input_reader.hpp>
+#include <stock_exchange/client/protocol/binary_frame_encoder.hpp>
+#include <stock_exchange/client/cli/order_input_reader.hpp>
 
 namespace stock_exchange::client {
 

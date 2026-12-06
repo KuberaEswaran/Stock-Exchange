@@ -1,4 +1,4 @@
-#include <stock_exchange/client/order_request.hpp>
+#include <stock_exchange/client/protocol/order_request.hpp>
 
 namespace stock_exchange::client {
 

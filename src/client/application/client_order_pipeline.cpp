@@ -1,4 +1,4 @@
-#include <stock_exchange/client/client_order_pipeline.hpp>
+#include <stock_exchange/client/application/client_order_pipeline.hpp>
 
 namespace stock_exchange::client {
 
