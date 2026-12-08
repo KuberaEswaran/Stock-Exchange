@@ -1,38 +1,53 @@
-# Implementation Plan: Client Package Structure and Simple TCP Client
+# Implementation Plan: Client Request and Backend Response Path
 
 ## Goal
 
-Build the client flow in a straight line with small, easy-to-find
-responsibilities, while keeping `client_main.cpp` limited to application
-composition and startup:
+Complete the client request path and then build the first backend response
+path, with one clear responsibility per component:
 
 ```text
 main()
     -> construct dependencies
-    -> ClientOrderPipeline::run()
-        -> getInput()
-        -> OrderRequest
-        -> encode()
-        -> BinaryFrame
-    -> future transport/response stages
+    -> ClientApplication::run()
+        -> ClientOrderPipeline::run()
+            -> getInput()
+            -> OrderRequest
+            -> encode()
+            -> BinaryFrame
+        -> TcpClient::connect()
+        -> TcpClient::send()
+        -> future receive stage
 ```
 
-The refactor must preserve the current observable behavior: one input order is
-read, one binary frame is produced, and the executable exits successfully.
-Only implement the next step when the previous step is tested and working.
+The client preserves the existing input and encoding behavior, then sends the
+encoded frame to the configured endpoint. Transport failures are reported.
+The backend tasks below define and implement the first response path.
 
-## Current Violation
+## Current Status and Backend Gap
 
-`src/client/client_main.cpp` currently owns both dependency construction and
-the input-to-binary processing sequence. That makes the entry point responsible
-for application behavior and makes the sequence harder to test without running
-the executable.
+The client request path is complete. `ClientApplication` coordinates the
+input/encoding pipeline and `TcpClient`; `main()` constructs dependencies and
+starts the application.
+
+The backend is not implemented yet. The gateway and wire-protocol directories
+are empty, and `MatchingEngine` has no implementation. The next work starts by
+resolving the wire-format decisions in [`protocol.md`](../docs/protocol.md).
 
 ## Safe Refactor Boundary
 
-Add a `ClientOrderPipeline` application-service class under the client module.
-It receives an `OrderInputReader` and `BinaryFrameEncoder` by reference and
-exposes one `run()` operation that returns the encoded `BinaryFrame`.
+`ClientOrderPipeline` receives an `OrderInputReader` and `BinaryFrameEncoder`
+by reference and exposes one `run()` operation that returns the encoded
+`BinaryFrame`. It remains limited to input and encoding.
+
+Add a `ClientApplication` that coordinates the order pipeline and `TcpClient`.
+It does not own streams or sockets. It propagates transport errors to `main`.
+
+- **Choice:** keep workflow coordination in a small application class, separate
+  from the input/encoding pipeline and TCP implementation.
+- **Reason:** this keeps `main` as a composition root and gives each component a
+  distinct responsibility.
+- **Trade-off:** the extra class adds one layer, but makes the workflow
+  independently testable without expanding either the pipeline or transport.
 
 - **Choice:** use a small concrete pipeline instead of interfaces, factories,
   or a generic dependency-injection framework.
@@ -44,12 +59,13 @@ exposes one `run()` operation that returns the encoded `BinaryFrame`.
 `main()` remains responsible only for process-level wiring:
 
 1. Construct standard-stream dependencies.
-2. Construct the pipeline.
-3. Invoke `run()`.
-4. Preserve the current exit behavior.
+2. Construct the input/encoding pipeline and TCP client.
+3. Construct and invoke `ClientApplication`.
+4. Report failures and return the process status.
 
-The pipeline must not own streams, perform network I/O, print additional
-messages, or change request/frame formats.
+The pipeline must not own streams, perform network I/O, or change
+request/frame formats. `TcpClient` owns socket operations. `ClientApplication`
+does not add response presentation until the response format is defined.
 
 ## Client Package Structure
 
@@ -63,6 +79,7 @@ namespace under `stock_exchange::client`:
 ```text
 include/stock_exchange/client/
 ├── application/
+│   ├── client_application.hpp
 │   └── client_order_pipeline.hpp
 ├── cli/
 │   └── order_input_reader.hpp
@@ -75,6 +92,7 @@ include/stock_exchange/client/
 
 src/client/
 ├── application/
+│   ├── client_application.cpp
 │   └── client_order_pipeline.cpp
 ├── cli/
 │   └── order_input_reader.cpp
@@ -87,6 +105,7 @@ src/client/
 
 tests/unit/client/
 ├── application/
+│   ├── client_application_test.cpp
 │   └── client_order_pipeline_test.cpp
 ├── cli/
 │   └── order_input_reader_test.cpp
@@ -415,24 +434,340 @@ OrderRequest request = input_reader.getInput();
 
 ### Task 9: Wire the client application
 
-- Add `TcpClient` to the composition root.
-- Keep input, encoding, transport, and presentation responsibilities separate.
+- Keep `ClientOrderPipeline` focused on reading input and encoding a frame.
+- Add `ClientApplication` to coordinate the order pipeline and `TcpClient`.
+- Keep socket operations inside `TcpClient`.
+- Let `main` construct dependencies, run the application, and report failures.
 - Do not add a response printer until the response format is defined.
-- Preserve explicit close while relying on the destructor as a safety net.
+- Defer receiving until the response format is defined.
 
 **Acceptance criteria:**
 
-- [ ] The application can create a configured client and connect.
-- [ ] The application does not own raw socket details.
-- [ ] Existing input and encoding tests remain unchanged.
+- [x] `ClientOrderPipeline` remains limited to input and encoding.
+- [x] `ClientApplication` coordinates encoding, connection, and sending.
+- [x] `TcpClient` remains the only component that owns socket details.
+- [x] `main` is limited to construction, application startup, and exit status.
+- [x] Existing input and encoding behavior remains unchanged.
 
 **Verification:**
 
-- [ ] Build the client executable.
-- [ ] Run an end-to-end local client/server smoke test.
-- [ ] Run the full CTest suite.
+- [x] Build the client executable.
+- [x] Test application send against a local test server.
+- [x] Run the full CTest suite.
 
 **Dependencies:** Tasks 8.
+
+### Phase 5: Backend request/response path
+
+```text
+TCP gateway accepts connection and assigns SessionId
+    -> TCP bytes
+    -> assemble a complete frame
+    -> WireCodec::decode()
+        -> WireAddOrderRequest
+    -> gateway adapter attaches SessionId and maps domain fields
+        -> matching_core::AddOrderCommand
+    -> Sequencer
+    -> Journal
+    -> MatchingEngine
+    -> response value
+    -> WireCodec::encode()
+    -> gateway sends response on the originating connection
+```
+
+### Task 10: Define the initial wire contract
+
+**Plan:**
+
+1. Compare the draft protocol with the current encoder, its golden test vector,
+   and the matching-core domain types. Record every mismatch.
+2. Resolve the symbol representation:
+
+   - **Choice:** use a four-byte fixed ASCII ticker on the wire and map it to
+     `SymbolId` downstream.
+   - **Reason:** the client sends ticker text and should not need the server's
+     numeric symbol registry.
+   - **Trade-off:** downstream mapping needs a ticker lookup; the wire field
+     is limited to four characters.
+
+   The earlier client encoded a numeric `SymbolId`, while the draft described
+   an eight-byte symbol field. The selected contract matches the updated
+   client's four-byte ticker encoding.
+
+3. Specify the AddOrder frame header and payload: length semantics, type,
+   version, byte order, field order/size, and `client_msg_seq` behavior.
+4. Specify the initial Accepted/Rejected response fields, including
+   `ref_msg_seq` correlation and rejection codes.
+5. Define how malformed frames differ from well-formed but semantically
+   rejected orders, including connection handling and journal eligibility.
+6. Add request/response byte examples to `docs/protocol.md` and compare the
+   request example to the existing encoder test vector. Keep this task
+   documentation-only; implement any codec/client changes in Task 11.
+
+**Design note:** The request and response layouts, byte examples, message types,
+and rejection codes are specified in [`protocol.md`](../docs/protocol.md).
+Accepted responses are intentionally empty beyond the common header because
+`ref_msg_seq` correlates them to the request; rejected responses carry one
+reason-code byte. This keeps the first exchange small, but clients must retain
+their own `client_order_id`.
+
+**Acceptance criteria:**
+
+- [x] Request and response layouts have exact field sizes, field order, and
+  byte order.
+- [x] The symbol representation and mapping are consistent with client and
+  backend domain types.
+- [x] Request sequence behavior is defined for the current one-order client.
+- [x] Accepted/rejected responses identify the originating client message.
+- [x] Syntax errors are distinguished from semantic order rejections, with
+  explicit malformed-frame and journaling behavior.
+- [x] The chosen design records its reason and trade-off.
+
+**Verification:**
+
+- [x] Add concrete request and response byte examples to the protocol document.
+- [x] Compare the request example with the current encoder test vector and list
+  any required client updates for the codec task.
+- [x] Review the draft against the gateway syntax and engine semantic
+  validation boundaries.
+
+**Dependencies:** Task 9.
+
+**Files likely touched:**
+
+- `docs/protocol.md`
+- `tasks/plan.md`
+
+**Estimated scope:** Small: 2 files.
+
+### Task 11: Implement pure wire codecs
+
+- Decode request frames into a typed `WireAddOrderRequest` value and encode
+  typed responses under `wire_protocol`.
+- Validate framing, lengths, message type/version, and enum ranges only.
+- Keep socket I/O and business-semantic validation out of the codec.
+
+**Acceptance criteria:**
+
+- [ ] Valid AddOrder frames decode to a `WireAddOrderRequest`.
+- [ ] Invalid wire syntax returns a parse error and produces no request object.
+- [ ] Accepted/rejected results encode to the layouts defined in Task 10.
+- [ ] Codec code has no socket, clock, or thread dependencies.
+
+**Verification:**
+
+- [ ] Add deterministic golden-vector tests for request and response frames.
+- [ ] Test malformed lengths, unsupported versions/types, and enum ranges.
+- [ ] Build and run the focused wire-protocol tests.
+
+**Dependencies:** Task 10.
+
+**Files likely touched:**
+
+- `include/stock_exchange/wire_protocol/`
+- `src/wire_protocol/`
+- `tests/unit/wire_protocol/`
+- `CMakeLists.txt`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Checkpoint: Wire contract and codec
+
+- [ ] Request/response byte vectors match the documented contract.
+- [ ] Focused wire-protocol tests pass.
+
+### Task 12: Implement the initial matching-engine command path
+
+- Define the AddOrder command and result/event types in `matching_core`.
+- Implement the pure engine operation using explicit sequence and timestamp
+  inputs.
+- Cover semantic rejection and insertion into the existing order book.
+
+**Acceptance criteria:**
+
+- [ ] Engine behavior is a pure state/command/sequence/timestamp operation.
+- [ ] Symbol, quantity, price, and duplicate-order semantics are validated by
+  the engine, not the gateway.
+- [ ] Engine outcomes are domain events that the backend can map to protocol
+  responses without adding wire-protocol dependencies to `matching_core`.
+
+**Verification:**
+
+- [ ] Add focused deterministic matching-engine tests.
+- [ ] Run matching-core tests and the full CTest suite.
+
+**Dependencies:** Existing `OrderBook`; no other planned task.
+
+**Files likely touched:**
+
+- `include/stock_exchange/matching_core/`
+- `src/matching_core/`
+- `tests/unit/`
+- `CMakeLists.txt`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Task 13: Add the sequencer
+
+- Assign a monotonically increasing sequence and timestamp to each
+  well-formed command.
+
+**Acceptance criteria:**
+
+- [ ] Sequence numbers are monotonic.
+- [ ] Timestamp values are attached to commands and passed explicitly to the
+  matching engine.
+- [ ] The matching engine remains independent of clocks.
+
+**Verification:**
+
+- [ ] Test sequence assignment and timestamp propagation with fixed values.
+- [ ] Run matching-core and sequencer tests.
+
+**Dependencies:** Task 12.
+
+**Files likely touched:**
+
+- `include/stock_exchange/sequencer/`
+- `src/sequencer/`
+- `tests/unit/sequencer/`
+- `CMakeLists.txt`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Task 14: Add the command journal
+
+- Append sequenced, well-formed commands before engine execution.
+- Replay journaled commands in their stored sequence and timestamp order.
+- Keep malformed wire frames outside the journal API.
+
+**Acceptance criteria:**
+
+- [ ] Journal records contain the fields defined by the journal format.
+- [ ] Append and replay preserve command, sequence, and timestamp values.
+- [ ] Journal failures are reported; commands are not processed as successfully
+  journaled when append fails.
+
+**Verification:**
+
+- [ ] Test append, replay ordering, incomplete tail handling, and append errors.
+- [ ] Verify replay produces the same matching-engine output as live execution.
+
+**Dependencies:** Task 13.
+
+**Files likely touched:**
+
+- `include/stock_exchange/journal/`
+- `src/journal/`
+- `tests/unit/journal/`
+- `CMakeLists.txt`
+
+**Estimated scope:** Medium: 3-5 files.
+
+### Checkpoint: Matching and persistence foundations
+
+- [ ] Matching engine, sequencer, and journal tests pass.
+- [ ] Replay output matches live output.
+
+### Task 15: Implement gateway connection and frame ingress
+
+- Add the TCP gateway listener and accept client connections.
+- Assign a `SessionId` to each accepted connection and manage its lifetime.
+- Assemble complete length-prefixed frames from the TCP byte stream.
+- Identify sessions by connection only; do not add credentials or
+  authentication in this phase.
+
+**Acceptance criteria:**
+
+- [ ] The listener uses an explicit endpoint configuration.
+- [ ] Each accepted connection receives one stable `SessionId`.
+- [ ] Session identification does not introduce authentication or credentials.
+- [ ] Connection close releases its resources exactly once.
+- [ ] Fragmented and coalesced TCP data yields complete frames without loss.
+
+**Verification:**
+
+- [ ] Test successful accept, unavailable endpoint, client disconnect, and
+  fragmented/coalesced frame delivery.
+- [ ] Run the full CTest suite.
+
+**Dependencies:** Task 9.
+
+**Files likely touched:**
+
+- `include/stock_exchange/gateway/`
+- `src/gateway/`
+- `tests/unit/gateway/`
+- `CMakeLists.txt`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Task 16: Map decoded requests to domain commands
+
+- Map each decoded `WireAddOrderRequest` to a
+  `matching_core::AddOrderCommand`.
+- Attach the connection's `SessionId` and convert fields to domain types.
+- Keep semantic order validation in `matching_core`.
+
+**Acceptance criteria:**
+
+- [ ] The adapter preserves request fields and adds the owning `SessionId`.
+- [ ] Wire syntax validation stays in `wire_protocol`; business validation stays
+  in `matching_core`.
+- [ ] No malformed frame or failed conversion enters sequencing or journaling.
+
+**Verification:**
+
+- [ ] Test mapping valid wire requests and rejecting failed conversions.
+- [ ] Run gateway and full CTest suites.
+
+**Dependencies:** Tasks 11 and 15.
+
+**Files likely touched:**
+
+- `src/gateway/`
+- `tests/unit/gateway/`
+- `CMakeLists.txt`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Task 17: Complete the AddOrder response path
+
+- Process the domain command through sequencing, journaling, and the matching
+  engine.
+- Map the engine outcome to a response value, encode it, and send it on the
+  originating connection.
+- Return defined syntax errors without creating or journaling a domain command.
+
+**Acceptance criteria:**
+
+- [ ] A valid AddOrder request reaches the engine and produces a correlated
+  response.
+- [ ] Semantic engine rejections are returned as protocol rejections.
+- [ ] The client can receive the complete response frame.
+
+**Verification:**
+
+- [ ] Add a local client/server integration test covering request, journal,
+  engine, and response.
+- [ ] Run the full CTest suite.
+
+**Dependencies:** Tasks 12, 13, 14, and 16.
+
+**Files likely touched:**
+
+- `src/gateway/`
+- `src/`
+- `tests/`
+- `CMakeLists.txt`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Checkpoint: Backend response path
+
+- [ ] A client request receives an accepted or rejected response.
+- [ ] Malformed requests are not journaled.
+- [ ] The complete test suite passes.
 
 ## Rules
 
@@ -441,13 +776,11 @@ OrderRequest request = input_reader.getInput();
 - Follow YAGNI: add only the class needed for the current step.
 - Keep `OrderRequest` as data only.
 - Keep client code independent from matching-engine internals.
-- Do not implement server code until the client request path is complete.
+- Keep `matching_core` independent of transport, clocks, threads, and logging.
+- Do not journal malformed frames.
 
-## Out of Scope Until Later
+## Out of Scope for the First Backend Slice
 
-- Server implementation.
-- Matching and order-book insertion.
-- Sequencing and journaling.
 - Authentication and risk checks.
 - Multiple order types.
 - Reconnection and retry policies.
@@ -469,7 +802,4 @@ OrderRequest request = input_reader.getInput();
 
 ## Open Questions
 
-- What TCP endpoint configuration and response contract should be used before
-  adding transport stages?
-- Should future pipeline stages return a result or report through a printer?
-  Defer this decision until the server response format exists.
+- None for Task 10. Task 11 implements the documented contract.

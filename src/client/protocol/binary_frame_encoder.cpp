@@ -1,5 +1,7 @@
 #include <stock_exchange/client/protocol/binary_frame_encoder.hpp>
 
+#include <stdexcept>
+
 namespace stock_exchange::client {
 namespace {
 
@@ -28,7 +30,11 @@ void appendUnsigned(BinaryFrame& binary_frame, std::uint64_t value,
 
 BinaryFrame BinaryFrameEncoder::encode(
     const OrderRequest& order_request) const {
-    
+    const auto ticker = parseTicker(order_request.ticker);
+    if (!ticker.has_value()) {
+        throw std::invalid_argument(
+            "ticker must contain 1-4 ASCII letters or digits");
+    }
 
     // Frame length
     const std::uint16_t frame_length = static_cast<std::uint16_t>(
@@ -48,7 +54,13 @@ BinaryFrame BinaryFrameEncoder::encode(
     // Payload
     appendUnsigned(binary_frame,
                    static_cast<std::uint8_t>(order_request.side), 1);
-    appendUnsigned(binary_frame, order_request.symbol, 4);
+    for (std::size_t index = 0; index < 4; ++index) {
+        const std::uint8_t ticker_byte =
+            index < ticker->size()
+                ? static_cast<std::uint8_t>((*ticker)[index])
+                : 0;
+        binary_frame.push_back(ticker_byte);
+    }
     appendUnsigned(binary_frame,
                    static_cast<std::uint64_t>(order_request.price), 8);
     appendUnsigned(binary_frame, order_request.quantity, 8);

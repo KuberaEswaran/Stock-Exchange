@@ -31,6 +31,7 @@ target_include_directories(matching_core
 )
 
 add_library(client_request
+    src/client/application/client_application.cpp
     src/client/application/client_order_pipeline.cpp
     src/client/cli/order_input_reader.cpp
     src/client/protocol/order_request.cpp
@@ -119,6 +120,18 @@ target_link_libraries(client_order_pipeline_test
 )
 
 gtest_discover_tests(client_order_pipeline_test)
+
+add_executable(client_application_test
+    tests/unit/client/application/client_application_test.cpp
+)
+
+target_link_libraries(client_application_test
+    PRIVATE
+        client_request
+        GTest::gtest_main
+)
+
+gtest_discover_tests(client_application_test)
 
 add_executable(tcp_client_test
     tests/unit/client/transport/tcp_client_test.cpp

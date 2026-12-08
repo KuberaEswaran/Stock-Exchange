@@ -10,7 +10,7 @@ namespace stock_exchange::client {
 namespace {
 
 TEST(ClientOrderPipelineTest, RunReadsOrderAndReturnsEncodedFrame) {
-    std::istringstream input{"buy 16909060 100 10 42"};
+    std::istringstream input{"buy AAPL 100 10 42"};
     std::ostringstream output;
     OrderInputReader input_reader{input, output};
     const BinaryFrameEncoder frame_encoder;
@@ -23,7 +23,7 @@ TEST(ClientOrderPipelineTest, RunReadsOrderAndReturnsEncodedFrame) {
         1, 1,
         0, 0, 0, 0, 0, 0, 0, 0,
         0,
-        4, 3, 2, 1,
+        0x41, 0x41, 0x50, 0x4C,
         100, 0, 0, 0, 0, 0, 0, 0,
         10, 0, 0, 0, 0, 0, 0, 0,
         42, 0, 0, 0, 0, 0, 0, 0,
@@ -34,7 +34,7 @@ TEST(ClientOrderPipelineTest, RunReadsOrderAndReturnsEncodedFrame) {
 }
 
 TEST(ClientOrderPipelineTest, RunPropagatesInvalidInput) {
-    std::istringstream input{"hold 1 100 10 42"};
+    std::istringstream input{"hold AAPL 100 10 42"};
     std::ostringstream output;
     OrderInputReader input_reader{input, output};
     const BinaryFrameEncoder frame_encoder;
