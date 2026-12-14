@@ -35,18 +35,18 @@
 
 ## Backend request/response path
 
-- [ ] Task 10: Define the initial wire contract.
-  - [ ] Compare the protocol draft, client encoder vector, and domain types.
-  - [ ] Decide symbol representation and request sequence behavior.
-  - [ ] Specify AddOrder request and Accepted/Rejected response layouts.
-  - [ ] Define malformed-frame behavior separately from semantic rejection.
-  - [ ] Add byte examples and record the choice, reason, and trade-off.
-- [ ] Task 11: Implement pure wire codecs.
+- [x] Task 10: Define the initial wire contract.
+  - [x] Compare the protocol draft, client encoder vector, and domain types.
+  - [x] Decide symbol representation and request sequence behavior.
+  - [x] Specify AddOrder request and Accepted/Rejected response layouts.
+  - [x] Define malformed-frame behavior separately from semantic rejection.
+  - [x] Add byte examples and record the choice, reason, and trade-off.
+- [x] Task 11: Implement pure protocol codecs.
 
 ## Checkpoint: Wire contract and codec
 
-- [ ] Request/response byte vectors match the documented contract.
-- [ ] Focused wire-protocol tests pass.
+- [x] Request/response byte vectors match the documented contract.
+- [x] Focused protocol tests pass.
 
 - [ ] Task 12: Implement the initial matching-engine command path.
 - [ ] Task 13: Add the sequencer.

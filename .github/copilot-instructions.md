@@ -9,13 +9,16 @@ Flow: client -> TCP gateway -> sequencer -> journal -> matching engine -> respon
 - Benchmarks only in Release builds.
 
 ## Architecture rules
-- `src/matching_core/` contains pure implementation logic: no I/O, no threads, no logging, no clock calls.
-- Public matching-core headers live under `include/stock_exchange/matching_core/`.
-- Include public headers with `<stock_exchange/matching_core/...>`; keep implementation files under `src/matching_core/`.
+- All backend source, public headers, and tests live under `backend/`.
+- `backend/src/matching_core/` contains pure implementation logic: no I/O, no threads, no logging, no clock calls.
+- Public matching-core headers live under `backend/include/stock_exchange/matching_core/`.
+- Include public headers with `<stock_exchange/matching_core/...>`; keep implementation files under `backend/src/matching_core/`.
 - Engine behaves as a pure function: (state, command, seq, timestamp) -> events.
-- Dependency direction: exchange_server -> wire_protocol -> matching_core.
+- The server composes `gateway`, `protocol`, `sequencer`, `journal`, and `matching_core`.
+  `protocol` depends on neither the gateway nor `matching_core`;
   `matching_core` never includes anything from other folders.
-- Gateway validates syntax only (framing, length, type, enum ranges).
+- Gateway handles TCP framing and extracts complete length-prefixed frames.
+  `backend/protocol` validates message syntax (length, type, version, enum ranges).
   Engine validates semantics (symbol, quantity, price, duplicate id, open order).
 - Journal stores well-formed commands only. Malformed frames are never journaled.
 

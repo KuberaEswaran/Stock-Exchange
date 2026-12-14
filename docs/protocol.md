@@ -1,9 +1,9 @@
 # Protocol, Gateway and Journal
 
 The public matching-core C++ headers are located under
-`include/stock_exchange/matching_core/`. Implementation files remain under
-`src/matching_core/`. Code should include public headers through paths such as
-`<stock_exchange/matching_core/order.hpp>`.
+`backend/include/stock_exchange/matching_core/`. Implementation files remain
+under `backend/src/matching_core/`. Code should include public headers through
+paths such as `<stock_exchange/matching_core/order.hpp>`.
 
 > The initial AddOrder wire contract below is fixed for version 1. Gateway,
 > journal, and future message-family details remain draft.

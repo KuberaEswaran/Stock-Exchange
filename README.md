@@ -7,18 +7,14 @@ This project targets Linux. Daily development and testing run in WSL2 Ubuntu.
 Public C++ headers are kept separate from implementation files:
 
 ```text
-include/
-└── stock_exchange/
-    └── matching_core/
-        ├── domain_types.hpp
-        ├── order.hpp
-        ├── order_book.hpp
-        └── matching_engine.hpp
-
-src/
-└── matching_core/
-    ├── order_book.cpp
-    └── matching_engine.cpp
+backend/
+├── include/stock_exchange/
+│   ├── matching_core/
+│   └── protocol/
+├── src/
+│   ├── matching_core/
+│   └── protocol/
+└── tests/unit/
 ```
 
 Include public headers with the stable project path:
@@ -27,8 +23,8 @@ Include public headers with the stable project path:
 #include <stock_exchange/matching_core/order.hpp>
 ```
 
-The `include/` tree defines the public matching-core API. The `src/` tree
-contains implementation details.
+Backend public headers and implementation files live under `backend/`.
+Client code and tests remain under `src/client/` and `tests/unit/client/`.
 
 ## Build and Test
 

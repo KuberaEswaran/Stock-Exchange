@@ -20,15 +20,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(googletest)
 
-add_library(matching_core
-    src/matching_core/order_book.cpp
-    src/matching_core/matching_engine.cpp
-)
-
-target_include_directories(matching_core
-    PUBLIC
-        include
-)
+enable_testing()
+include(GoogleTest)
+add_subdirectory(backend)
 
 add_library(client_request
     src/client/application/client_application.cpp
@@ -57,21 +51,6 @@ target_link_libraries(stock_exchange_client
     PRIVATE
         client_request
 )
-
-enable_testing()
-
-add_executable(order_book_test
-    tests/unit/order_book_test.cpp
-)
-
-target_link_libraries(order_book_test
-    PRIVATE
-        matching_core
-        GTest::gtest_main
-)
-
-include(GoogleTest)
-gtest_discover_tests(order_book_test)
 
 add_executable(client_order_request_test
     tests/unit/client/protocol/client_order_request_test.cpp

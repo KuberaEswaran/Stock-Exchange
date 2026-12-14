@@ -29,9 +29,9 @@ The client request path is complete. `ClientApplication` coordinates the
 input/encoding pipeline and `TcpClient`; `main()` constructs dependencies and
 starts the application.
 
-The backend is not implemented yet. The gateway and wire-protocol directories
-are empty, and `MatchingEngine` has no implementation. The next work starts by
-resolving the wire-format decisions in [`protocol.md`](../docs/protocol.md).
+The backend server request path is not implemented yet. The order book and
+version 1 protocol codecs exist, but the gateway, sequencer, journal, and
+matching-engine command flow remain future work.
 
 ## Safe Refactor Boundary
 
@@ -463,7 +463,7 @@ OrderRequest request = input_reader.getInput();
 TCP gateway accepts connection and assigns SessionId
     -> TCP bytes
     -> assemble a complete frame
-    -> WireCodec::decode()
+    -> protocol::decodeAddOrder()
         -> WireAddOrderRequest
     -> gateway adapter attaches SessionId and maps domain fields
         -> matching_core::AddOrderCommand
@@ -471,7 +471,7 @@ TCP gateway accepts connection and assigns SessionId
     -> Journal
     -> MatchingEngine
     -> response value
-    -> WireCodec::encode()
+    -> protocol::encodeAccepted() or protocol::encodeRejected()
     -> gateway sends response on the originating connection
 ```
 
@@ -540,41 +540,41 @@ their own `client_order_id`.
 
 **Estimated scope:** Small: 2 files.
 
-### Task 11: Implement pure wire codecs
+### Task 11: Implement pure protocol codecs
 
 - Decode request frames into a typed `WireAddOrderRequest` value and encode
-  typed responses under `wire_protocol`.
+  typed responses under `backend/protocol`.
 - Validate framing, lengths, message type/version, and enum ranges only.
 - Keep socket I/O and business-semantic validation out of the codec.
 
 **Acceptance criteria:**
 
-- [ ] Valid AddOrder frames decode to a `WireAddOrderRequest`.
-- [ ] Invalid wire syntax returns a parse error and produces no request object.
-- [ ] Accepted/rejected results encode to the layouts defined in Task 10.
-- [ ] Codec code has no socket, clock, or thread dependencies.
+- [x] Valid AddOrder frames decode to a `WireAddOrderRequest`.
+- [x] Invalid protocol syntax returns a parse error and produces no request object.
+- [x] Accepted/rejected results encode to the layouts defined in Task 10.
+- [x] Codec code has no socket, clock, or thread dependencies.
 
 **Verification:**
 
-- [ ] Add deterministic golden-vector tests for request and response frames.
-- [ ] Test malformed lengths, unsupported versions/types, and enum ranges.
-- [ ] Build and run the focused wire-protocol tests.
+- [x] Add deterministic golden-vector tests for request and response frames.
+- [x] Test malformed lengths, unsupported versions/types, and enum ranges.
+- [x] Build and run the focused protocol tests.
 
 **Dependencies:** Task 10.
 
 **Files likely touched:**
 
-- `include/stock_exchange/wire_protocol/`
-- `src/wire_protocol/`
-- `tests/unit/wire_protocol/`
-- `CMakeLists.txt`
+- `backend/include/stock_exchange/protocol/`
+- `backend/src/protocol/`
+- `backend/tests/unit/protocol/`
+- `backend/CMakeLists.txt`
 
 **Estimated scope:** Medium: 4-5 files.
 
 ### Checkpoint: Wire contract and codec
 
-- [ ] Request/response byte vectors match the documented contract.
-- [ ] Focused wire-protocol tests pass.
+- [x] Request/response byte vectors match the documented contract.
+- [x] Focused protocol tests pass.
 
 ### Task 12: Implement the initial matching-engine command path
 
@@ -600,10 +600,10 @@ their own `client_order_id`.
 
 **Files likely touched:**
 
-- `include/stock_exchange/matching_core/`
-- `src/matching_core/`
-- `tests/unit/`
-- `CMakeLists.txt`
+- `backend/include/stock_exchange/matching_core/`
+- `backend/src/matching_core/`
+- `backend/tests/unit/matching_core/`
+- `backend/CMakeLists.txt`
 
 **Estimated scope:** Medium: 4-5 files.
 
@@ -628,10 +628,10 @@ their own `client_order_id`.
 
 **Files likely touched:**
 
-- `include/stock_exchange/sequencer/`
-- `src/sequencer/`
-- `tests/unit/sequencer/`
-- `CMakeLists.txt`
+- `backend/include/stock_exchange/sequencer/`
+- `backend/src/sequencer/`
+- `backend/tests/unit/sequencer/`
+- `backend/CMakeLists.txt`
 
 **Estimated scope:** Medium: 4-5 files.
 
@@ -657,10 +657,10 @@ their own `client_order_id`.
 
 **Files likely touched:**
 
-- `include/stock_exchange/journal/`
-- `src/journal/`
-- `tests/unit/journal/`
-- `CMakeLists.txt`
+- `backend/include/stock_exchange/journal/`
+- `backend/src/journal/`
+- `backend/tests/unit/journal/`
+- `backend/CMakeLists.txt`
 
 **Estimated scope:** Medium: 3-5 files.
 
@@ -695,10 +695,10 @@ their own `client_order_id`.
 
 **Files likely touched:**
 
-- `include/stock_exchange/gateway/`
-- `src/gateway/`
-- `tests/unit/gateway/`
-- `CMakeLists.txt`
+- `backend/include/stock_exchange/gateway/`
+- `backend/src/gateway/`
+- `backend/tests/unit/gateway/`
+- `backend/CMakeLists.txt`
 
 **Estimated scope:** Medium: 4-5 files.
 
@@ -712,7 +712,7 @@ their own `client_order_id`.
 **Acceptance criteria:**
 
 - [ ] The adapter preserves request fields and adds the owning `SessionId`.
-- [ ] Wire syntax validation stays in `wire_protocol`; business validation stays
+- [ ] Wire syntax validation stays in `backend/protocol`; business validation stays
   in `matching_core`.
 - [ ] No malformed frame or failed conversion enters sequencing or journaling.
 
@@ -725,9 +725,9 @@ their own `client_order_id`.
 
 **Files likely touched:**
 
-- `src/gateway/`
-- `tests/unit/gateway/`
-- `CMakeLists.txt`
+- `backend/src/gateway/`
+- `backend/tests/unit/gateway/`
+- `backend/CMakeLists.txt`
 
 **Estimated scope:** Medium: 4-5 files.
 
@@ -756,9 +756,10 @@ their own `client_order_id`.
 
 **Files likely touched:**
 
-- `src/gateway/`
-- `src/`
-- `tests/`
+- `backend/src/gateway/`
+- `backend/src/`
+- `backend/tests/`
+- `backend/CMakeLists.txt`
 - `CMakeLists.txt`
 
 **Estimated scope:** Medium: 4-5 files.
