@@ -14,7 +14,7 @@ constexpr std::uint64_t client_message_sequence = 0;
 constexpr std::size_t frame_header_size = 2;
 constexpr std::size_t message_header_size = 10;
 
-//Paylod sizes
+//Payload sizes
 constexpr std::size_t order_payload_size = 1 + 4 + 8 + 8 + 8;
 
 // Append an unsigned integer to the frame
@@ -22,7 +22,8 @@ void appendUnsigned(BinaryFrame& binary_frame, std::uint64_t value,
                     std::size_t byte_count) {
     for (std::size_t index = 0; index < byte_count; ++index) {
         binary_frame.push_back(
-            static_cast<std::uint8_t>(value >> (index * 8)));
+            static_cast<std::uint8_t>(
+                value >> ((byte_count - index - 1) * 8)));
     }
 }
 

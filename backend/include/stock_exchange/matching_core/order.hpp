@@ -16,7 +16,8 @@ enum class OrderType {
 
 struct Order {
     SymbolId symbol{};
-    SessionId session{};
+    TraderId trader_id{};
+    OrderId order_id{};
     ClientOrderId client_order_id{};
     Side side{};
     OrderType type{OrderType::limit};

@@ -312,8 +312,8 @@ std::expected<BinaryFrame, TcpError> read_frame(SocketHandle socket_handle) {
         return std::unexpected(result.error());
     }
     const std::size_t payload_length =
-        static_cast<std::size_t>(header[0]) |
-        (static_cast<std::size_t>(header[1]) << 8);
+        (static_cast<std::size_t>(header[0]) << 8) |
+        static_cast<std::size_t>(header[1]);
     if (payload_length == 0 || payload_length > maximum_payload_length) {
         return std::unexpected(
             make_error("receive", protocol_error, "invalid frame length"));

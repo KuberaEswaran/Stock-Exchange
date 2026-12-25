@@ -1,14 +1,21 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include <stock_exchange/gateway/gateway_config.hpp>
 #include <stock_exchange/gateway/gateway_error.hpp>
 
 namespace stock_exchange::gateway {
+
+using SessionId = std::uint32_t;
+using Frame = std::vector<std::uint8_t>;
+using FrameHandler = std::function<void(SessionId, Frame)>;
 
 class Gateway {
 public:
@@ -22,19 +29,24 @@ public:
     // Returns the listening port, including the OS-assigned port when configured
     // as zero.
     std::expected<std::uint16_t, GatewayError> listeningPort() const;
-    // Waits up to timeout. True means one client was accepted; false means none
-    // was ready.
-    std::expected<bool, GatewayError> acceptOneClient(
-        std::chrono::milliseconds timeout);
+    // Returns false if no event was handled before the timeout.
+    std::expected<bool, GatewayError> processOneEvent(
+        std::chrono::milliseconds timeout, const FrameHandler& frame_handler);
     void close() noexcept;
 
 private:
     class ClientConnection;
 
+    std::expected<bool, GatewayError> acceptClient();
+    std::expected<bool, GatewayError> handleClientEvent(
+        int client_fd, std::uint32_t events, const FrameHandler& frame_handler);
+
     GatewayConfig config_;
     int listening_socket_{-1};
     int epoll_descriptor_{-1};
-    std::vector<std::unique_ptr<ClientConnection>> client_connections_;
+    SessionId next_session_id_{1};
+    std::unordered_map<int, std::unique_ptr<ClientConnection>>
+        client_connections_;
 };
 
 }  // namespace stock_exchange::gateway

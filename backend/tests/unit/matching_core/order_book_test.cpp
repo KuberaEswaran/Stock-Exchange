@@ -5,14 +5,16 @@
 namespace stock_exchange::matching_core {
 namespace {
 
-Order makeOrder(SessionId session,
+Order makeOrder(OrderId order_id,
+                TraderId trader_id,
                 ClientOrderId client_order_id,
                 Side side = Side::buy,
                 PriceTicks price = 100,
                 Quantity quantity = 10) {
     return Order{
         .symbol = 1,
-        .session = session,
+        .trader_id = trader_id,
+        .order_id = order_id,
         .client_order_id = client_order_id,
         .side = side,
         .type = OrderType::limit,
@@ -22,31 +24,22 @@ Order makeOrder(SessionId session,
     };
 }
 
-TEST(OrderBookTest, AddOrderWithNewOrderKeyAddsOrder) {
+TEST(OrderBookTest, AddOrderWithUniqueOrderIdAddsOrder) {
     OrderBook order_book;
 
-    const AddOrderResult result = order_book.addOrder(makeOrder(7, 42));
-
-    EXPECT_EQ(result, AddOrderResult::added);
+    EXPECT_TRUE(order_book.addOrder(makeOrder(1, 7, 42)));
 }
 
-TEST(OrderBookTest, AddOrderWithDuplicateSessionAndClientOrderIdRejectsOrder) {
+TEST(OrderBookTest, RemoveOrderWithActiveOrderIdRemovesOrder) {
     OrderBook order_book;
-    const Order first_order = makeOrder(7, 42);
-    const Order duplicate_order = makeOrder(7, 42, Side::sell, 101, 5);
+    ASSERT_TRUE(order_book.addOrder(makeOrder(1, 7, 42)));
+    ASSERT_TRUE(order_book.addOrder(makeOrder(2, 7, 43)));
+    ASSERT_TRUE(order_book.addOrder(makeOrder(3, 7, 44)));
 
-    ASSERT_EQ(order_book.addOrder(first_order), AddOrderResult::added);
-
-    EXPECT_EQ(order_book.addOrder(duplicate_order),
-              AddOrderResult::duplicate_order);
-}
-
-TEST(OrderBookTest, AddOrdersWithDifferentSessionsOrClientOrderIdsAddsBothOrders) {
-    OrderBook order_book;
-
-    EXPECT_EQ(order_book.addOrder(makeOrder(7, 42)), AddOrderResult::added);
-    EXPECT_EQ(order_book.addOrder(makeOrder(8, 42)), AddOrderResult::added);
-    EXPECT_EQ(order_book.addOrder(makeOrder(7, 43)), AddOrderResult::added);
+    EXPECT_TRUE(order_book.removeOrder(2));
+    EXPECT_TRUE(order_book.removeOrder(1));
+    EXPECT_TRUE(order_book.removeOrder(3));
+    EXPECT_FALSE(order_book.removeOrder(1));
 }
 
 }  // namespace

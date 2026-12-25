@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Preserve the public API: `connect()`, `send()`, `receive()`, and `close()`.
-- Preserve the existing TCP protocol, little-endian two-byte frame-length prefix, and synchronous communication.
+- Preserve the existing TCP protocol, big-endian two-byte frame-length prefix, and synchronous communication.
 - Do not add asynchronous networking, threads, epoll, io_uring, or unrelated architectural changes.
 - Keep `matching_core` and other client modules untouched unless a compile/include adjustment is strictly required.
 - Continue returning `std::expected` with the existing `TcpError` fields.
@@ -71,7 +71,7 @@ The exact representation may use move-only helpers and custom deleters rather th
 
 - [ ] **Step 1: Add a local test-server receive loop**
 
-Update `LocalEchoServer` so it reads the request until all three bytes arrive instead of assuming one `recv` returns the complete request. Keep the response frame `{3, 0, 9, 8, 7}` and make the server send it in at least two writes, proving the client handles a split TCP stream.
+Update `LocalEchoServer` so it reads the request until all three bytes arrive instead of assuming one `recv` returns the complete request. Keep the response frame `{0, 3, 9, 8, 7}` and make the server send it in at least two writes, proving the client handles a split TCP stream.
 
 - [ ] **Step 2: Add disconnect and framing tests**
 
@@ -256,7 +256,7 @@ Read exactly the requested number of bytes, handling partial reads and interrupt
 
 - [ ] **Step 4: Implement frame-header decoding and validation**
 
-Read the two-byte little-endian length prefix into a named header buffer. Reject a zero length before allocating. Validate the decoded length against the named `std::uint16_t` protocol maximum before allocating `BinaryFrame`, then allocate exactly `header_size + payload_length` bytes.
+Read the two-byte big-endian length prefix into a named header buffer. Reject a zero length before allocating. Validate the decoded length against the named `std::uint16_t` protocol maximum before allocating `BinaryFrame`, then allocate exactly `header_size + payload_length` bytes.
 
 - [ ] **Step 5: Make `send()` and `receive()` orchestrators**
 
@@ -360,6 +360,6 @@ git commit -m "refactor: improve TcpClient structure and error handling"
 - Resource safety: Task 2 introduces address-list and socket RAII; Tasks 3–5 verify failure-path cleanup.
 - Magic values: Task 2 names header and protocol limits.
 - Partial I/O: Task 4 adds chunked read/write behavior.
-- Public API and protocol compatibility: all tasks preserve the existing header API and two-byte little-endian frame format.
+- Public API and protocol compatibility: all tasks preserve the existing header API and two-byte big-endian frame format.
 - Build and tests: Task 5 runs the repository’s CMake/CTest workflow.
 

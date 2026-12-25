@@ -1,9 +1,11 @@
 #include <stock_exchange/gateway/gateway.hpp>
 
+#include <array>
 #include <cerrno>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -18,6 +20,8 @@ namespace stock_exchange::gateway {
 namespace {
 
 constexpr int invalid_socket = -1;
+constexpr std::size_t frame_header_size = sizeof(std::uint16_t);
+constexpr std::size_t socket_read_buffer_size = 4096;
 
 using AddressList = std::unique_ptr<addrinfo, decltype(&freeaddrinfo)>;
 
@@ -162,15 +166,30 @@ std::expected<OwnedSocket, GatewayError> register_listener_with_epoll(
     return epoll_descriptor;
 }
 
+enum class SocketReadStatus {
+    bytes_read,
+    would_block,
+    peer_closed,
+};
+
+std::expected<SocketReadStatus, GatewayError> read_available_bytes(
+    int client_fd, std::vector<std::uint8_t>& buffer);
+void dispatch_complete_frames(std::vector<std::uint8_t>& buffer,
+                              SessionId session_id,
+                              const FrameHandler& frame_handler);
+std::uint16_t read_body_length(std::uint8_t high_byte,
+                               std::uint8_t low_byte);
+
 }  // namespace
 
 class Gateway::ClientConnection {
 public:
-    explicit ClientConnection(OwnedSocket socket)
-        : socket_(std::move(socket)) {}
+    ClientConnection(OwnedSocket socket, SessionId session_id)
+        : socket_(std::move(socket)), session_id_(session_id) {}
 
-private:
     OwnedSocket socket_;
+    SessionId session_id_;
+    std::vector<std::uint8_t> read_buffer_;
 };
 
 Gateway::Gateway(GatewayConfig config) : config_(std::move(config)) {}
@@ -241,56 +260,192 @@ std::expected<std::uint16_t, GatewayError> Gateway::listeningPort() const {
         make_socket_error("getsockname", EAFNOSUPPORT));
 }
 
-std::expected<bool, GatewayError> Gateway::acceptOneClient(
-    std::chrono::milliseconds timeout) {
+std::expected<bool, GatewayError> Gateway::processOneEvent(
+    std::chrono::milliseconds timeout, const FrameHandler& frame_handler) {
     if (listening_socket_ == invalid_socket ||
         epoll_descriptor_ == invalid_socket) {
         return std::unexpected(make_socket_error("accept", ENOTCONN));
+    }
+    if (!frame_handler) {
+        return std::unexpected(make_socket_error("process", EINVAL));
     }
     if (timeout.count() < 0 ||
         timeout.count() > std::numeric_limits<int>::max()) {
         return std::unexpected(make_socket_error("epoll_wait", EINVAL));
     }
 
-    epoll_event event{};
-    const int event_count =
-        epoll_wait(epoll_descriptor_, &event, 1,
-                   static_cast<int>(timeout.count()));
+    constexpr int max_events = 16;
+    std::array<epoll_event, max_events> events{};
+    const int event_count = epoll_wait(
+        epoll_descriptor_, events.data(), max_events,
+        static_cast<int>(timeout.count()));
     if (event_count == 0) {
         return false;
     }
     if (event_count == -1) {
         return std::unexpected(make_socket_error("epoll_wait", errno));
     }
-    if (event.data.fd != listening_socket_ ||
-        (event.events & EPOLLIN) == 0) {
-        return std::unexpected(
-            make_socket_error("epoll_wait", EPROTO));
+
+    bool handled_event = false;
+    for (int event_index = 0; event_index < event_count; ++event_index) {
+        const int event_fd = events[event_index].data.fd;
+        if (event_fd == listening_socket_) {
+            auto accept_result = acceptClient();
+            if (!accept_result.has_value()) {
+                return std::unexpected(accept_result.error());
+            }
+            if (!accept_result.value()) {
+                continue;
+            }
+            handled_event = true;
+            continue;
+        }
+
+        auto client_result = handleClientEvent(
+            event_fd, events[event_index].events,
+            frame_handler);
+        if (!client_result.has_value()) {
+            return std::unexpected(client_result.error());
+        }
+        if (client_result.value()) {
+            handled_event = true;
+        }
     }
 
-    int client_socket;
-    // Retry an interrupted accept; the syscall has not completed in that case.
-    do {
-        client_socket = accept4(listening_socket_, nullptr, nullptr,
-                                SOCK_NONBLOCK | SOCK_CLOEXEC);
-    } while (client_socket == invalid_socket && errno == EINTR);
+    return handled_event;
+}
 
-    if (client_socket == invalid_socket) {
+std::expected<bool, GatewayError> Gateway::acceptClient() {
+    int client_fd;
+    do {
+        client_fd = accept4(listening_socket_, nullptr, nullptr,
+                            SOCK_NONBLOCK | SOCK_CLOEXEC);
+    } while (client_fd == invalid_socket && errno == EINTR);
+
+    if (client_fd == invalid_socket) {
         const int error_code = errno;
-        // Readiness may have gone stale, leaving no connection to accept.
+        // Listener readiness can become stale before accept runs.
         if (error_code == EAGAIN || error_code == EWOULDBLOCK) {
             return false;
         }
         return std::unexpected(make_socket_error("accept", error_code));
     }
 
-    OwnedSocket accepted_socket{client_socket};
-    auto connection =
-        std::make_unique<ClientConnection>(std::move(accepted_socket));
-    // Keep ownership until close() so the connection survives this call.
-    client_connections_.push_back(std::move(connection));
+    OwnedSocket accepted_socket{client_fd};
+    if (next_session_id_ == 0) {
+        return std::unexpected(make_socket_error("accept", EOVERFLOW));
+    }
+
+    auto connection = std::make_unique<ClientConnection>(
+        std::move(accepted_socket), next_session_id_);
+
+    epoll_event client_event{};
+    client_event.events = EPOLLIN | EPOLLRDHUP;
+    client_event.data.fd = client_fd;
+    if (epoll_ctl(epoll_descriptor_, EPOLL_CTL_ADD, client_fd,
+                  &client_event) == -1) {
+        return std::unexpected(make_socket_error("epoll_ctl", errno));
+    }
+
+    const bool inserted =
+        client_connections_.emplace(client_fd, std::move(connection)).second;
+    if (!inserted) {
+        return std::unexpected(make_socket_error("epoll_ctl", EEXIST));
+    }
+    ++next_session_id_;
     return true;
 }
+
+std::expected<bool, GatewayError> Gateway::handleClientEvent(
+    int client_fd, std::uint32_t events,
+    const FrameHandler& frame_handler) {
+    const auto it = client_connections_.find(client_fd);
+    if (it == client_connections_.end()) {
+        return false;
+    }
+
+    auto& connection = *it->second;
+    while (true) {
+        auto read_result =
+            read_available_bytes(client_fd, connection.read_buffer_);
+        if (!read_result.has_value()) {
+            client_connections_.erase(it);
+            return std::unexpected(read_result.error());
+        }
+
+        switch (read_result.value()) {
+            case SocketReadStatus::bytes_read:
+                dispatch_complete_frames(connection.read_buffer_,
+                                         connection.session_id_, frame_handler);
+                break;
+            case SocketReadStatus::would_block:
+                if ((events & (EPOLLHUP | EPOLLRDHUP | EPOLLERR)) != 0) {
+                    client_connections_.erase(it);
+                }
+                return true;
+            case SocketReadStatus::peer_closed:
+                client_connections_.erase(it);
+                return true;
+        }
+    }
+}
+
+namespace {
+
+std::expected<SocketReadStatus, GatewayError> read_available_bytes(
+    int client_fd, std::vector<std::uint8_t>& buffer) {
+    std::array<std::uint8_t, socket_read_buffer_size> chunk{};
+    ssize_t bytes_read;
+    do {
+        bytes_read = recv(client_fd, chunk.data(), chunk.size(), 0);
+    } while (bytes_read == -1 && errno == EINTR);
+
+    if (bytes_read == 0) {
+        return SocketReadStatus::peer_closed;
+    }
+    if (bytes_read == -1) {
+        const int error_code = errno;
+        if (error_code == EAGAIN || error_code == EWOULDBLOCK) {
+            return SocketReadStatus::would_block;
+        }
+        return std::unexpected(make_socket_error("recv", error_code));
+    }
+
+    const auto chunk_size = static_cast<std::size_t>(bytes_read);
+    const auto chunk_bytes = std::span{chunk}.first(chunk_size);
+    buffer.insert(buffer.end(), chunk_bytes.begin(), chunk_bytes.end());
+    return SocketReadStatus::bytes_read;
+}
+
+void dispatch_complete_frames(std::vector<std::uint8_t>& buffer,
+                              SessionId session_id,
+                              const FrameHandler& frame_handler) {
+    while (buffer.size() >= frame_header_size) {
+        const std::size_t frame_size =
+            frame_header_size + read_body_length(buffer[0], buffer[1]);
+        if (buffer.size() < frame_size) {
+            return;
+        }
+
+        const auto frame_end =
+            buffer.begin() +
+            static_cast<Frame::difference_type>(frame_size);
+        Frame frame{buffer.begin(), frame_end};
+        buffer.erase(buffer.begin(), frame_end);
+        frame_handler(session_id, std::move(frame));
+    }
+}
+
+std::uint16_t read_body_length(std::uint8_t high_byte,
+                               std::uint8_t low_byte) {
+    // The frame length prefix is big-endian.
+    const auto length =
+        (static_cast<std::uint32_t>(high_byte) << 8U) |
+        static_cast<std::uint32_t>(low_byte);
+    return static_cast<std::uint16_t>(length);
+}
+
+}  // namespace
 
 void Gateway::close() noexcept {
     client_connections_.clear();

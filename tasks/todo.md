@@ -10,59 +10,52 @@
 - [x] Task 8: Implement communication methods.
 - [x] Task 9: Wire the client application.
 
-## Checkpoint: Entry-point refactor
-
-- [x] Pipeline has focused unit coverage.
-- [x] Client executable builds.
-- [x] Full CTest suite passes.
-- [x] `main` contains only dependency wiring and pipeline startup.
-
-## Current state
-
-- [x] `OrderRequest` data type exists.
-- [x] `buy` and `sell` side parsing exists.
-- [x] `OrderRequest` does not contain networking or encoding logic.
-- [x] `ClientOrderPipeline` owns the input-to-encoding application flow.
-- [x] `ClientApplication` coordinates the pipeline and TCP transport.
-- [x] `client_main.cpp` is limited to composition-root responsibilities.
-
-## Planned client tree
-
-- `application`: orchestration and pipeline classes.
-- `cli`: terminal input parsing and the executable entry point.
-- `protocol`: order data and binary framing.
-- `transport`: one RAII TCP client, configuration, and error values.
-
-## Backend request/response path
-
 - [x] Task 10: Define the initial wire contract.
-  - [x] Compare the protocol draft, client encoder vector, and domain types.
-  - [x] Decide symbol representation and request sequence behavior.
-  - [x] Specify AddOrder request and Accepted/Rejected response layouts.
-  - [x] Define malformed-frame behavior separately from semantic rejection.
-  - [x] Add byte examples and record the choice, reason, and trade-off.
 - [x] Task 11: Implement pure protocol codecs.
 
-## Checkpoint: Wire contract and codec
+## Completed foundations
 
-- [x] Request/response byte vectors match the documented contract.
-- [x] Focused protocol tests pass.
+- [x] Gateway accepts TCP connections and assigns `SessionId` for routing.
+- [x] Gateway extracts complete frames across fragmented and coalesced reads.
+- [x] Matching state reserves `(TraderId, ClientOrderId)` in memory and
+  generates engine `OrderId` values.
+- [x] Matching-engine removal checks that the caller owns the active order.
+- [x] Client config stores a `TraderId`; it is not on the wire yet.
 
-- [ ] Task 12: Implement the initial matching-engine command path.
-- [ ] Task 13: Add the sequencer.
-- [ ] Task 14: Add the command journal.
+These foundations do not implement matching, persistent identity, replay, or
+the end-to-end request path.
 
-## Checkpoint: Matching and persistence foundations
+## Remaining backend work
 
-- [ ] Matching engine, sequencer, and journal tests pass.
-- [ ] Replay output matches live output.
+- [ ] Task 12: Complete order-book behavior and tests.
+- [ ] Task 13: Implement AddOrder matching and semantic rejections.
+- [ ] Task 14: Implement cancel, modify, and quantity reconciliation.
+- [ ] Task 15: Add a fixed-seed reference matcher and differential tests.
+- [ ] Task 16: Decide and document the TraderId wire version.
+- [ ] Task 17: Encode configured TraderId on the client.
+- [ ] Task 18: Decode TraderId in the backend wire request.
+- [ ] Task 19: Add the sequencer; capture arrival time once.
+- [ ] Task 20: Add the command journal and deterministic replay.
+- [ ] Task 21: Implement process-crash recovery and retry verification.
+- [ ] Task 22: Map decoded requests into the backend pipeline.
+- [ ] Task 23: Complete response routing and end-to-end behavior.
+- [ ] Task 24: Add load tests and report benchmark results.
+- [ ] Task 25: Update the README with verified behavior.
 
-- [ ] Task 15: Implement gateway listener and sessions.
-- [ ] Task 16: Map decoded requests to domain commands.
-- [ ] Task 17: Complete the AddOrder response path.
+## Checkpoint: Matching correctness
 
-## Checkpoint: Backend response path
+- [ ] Order-book, matching, reject, modify/cancel, reference matcher, and
+  quantity-reconciliation tests pass.
 
-- [ ] A client request receives an accepted or rejected response.
-- [ ] Malformed requests are not journaled.
-- [ ] The complete test suite passes.
+## Checkpoint: Persistence and recovery
+
+- [ ] Journal replay matches live output.
+- [ ] Process-kill recovery and retry tests pass.
+
+## Checkpoint: End-to-end and performance
+
+- [ ] Gateway routes requests and responses using TraderId for ownership and
+  SessionId for response routing only.
+- [ ] Full tests pass and benchmark results include hardware, workload, build
+  type, and durability mode.
+- [ ] README reports only verified behavior.

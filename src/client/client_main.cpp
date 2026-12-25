@@ -4,13 +4,17 @@
 #include <stock_exchange/client/application/client_application.hpp>
 #include <stock_exchange/client/application/client_order_pipeline.hpp>
 #include <stock_exchange/client/transport/tcp_client.hpp>
+#include <stock_exchange/client/transport/tcp_client_config.hpp>
 
 int main() {
     stock_exchange::client::OrderInputReader input_reader{std::cin, std::cout};
     const stock_exchange::client::BinaryFrameEncoder frame_encoder;
     stock_exchange::client::ClientOrderPipeline order_pipeline{
         input_reader, frame_encoder};
-    stock_exchange::client::TcpClient tcp_client;
+    const stock_exchange::client::TcpClientConfig client_config{
+        .trader_id = 1,
+    };
+    stock_exchange::client::TcpClient tcp_client{client_config};
     stock_exchange::client::ClientApplication application{order_pipeline,
                                                            tcp_client};
 

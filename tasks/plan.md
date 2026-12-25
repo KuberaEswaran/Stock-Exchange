@@ -29,9 +29,22 @@ The client request path is complete. `ClientApplication` coordinates the
 input/encoding pipeline and `TcpClient`; `main()` constructs dependencies and
 starts the application.
 
-The backend server request path is not implemented yet. The order book and
-version 1 protocol codecs exist, but the gateway, sequencer, journal, and
-matching-engine command flow remain future work.
+The backend has partial foundations, but no end-to-end request path yet. The
+version 1 protocol codecs and gateway TCP frame ingress exist. The matching
+core has explicit state, engine-generated `OrderId` values, and an in-memory
+registry of used `(TraderId, ClientOrderId)` pairs. It also checks ownership
+when removing an active order.
+
+The client config now contains a `TraderId` (the local demo defaults to `1`),
+but the client does not put it on the wire yet. The gateway currently assigns
+`SessionId` values and delivers complete frames to a handler; it does not decode
+requests or connect them to the matching core.
+
+Matching, semantic validation, modify/cancel behavior, sequencer, journal,
+replay, crash recovery, and the complete gateway response path are still
+future work. The current protocol and journal notes also contain stale
+SessionId-based ownership rules; a planned wire-contract task must align them
+with stable `TraderId` ownership before end-to-end integration.
 
 ## Safe Refactor Boundary
 
@@ -41,6 +54,8 @@ by reference and exposes one `run()` operation that returns the encoded
 
 Add a `ClientApplication` that coordinates the order pipeline and `TcpClient`.
 It does not own streams or sockets. It propagates transport errors to `main`.
+Response presentation is not implemented yet; consume the response only when
+the end-to-end backend path is connected.
 
 - **Choice:** keep workflow coordination in a small application class, separate
   from the input/encoding pipeline and TCP implementation.
@@ -133,7 +148,7 @@ the move with TCP behavior changes.
 A data-only type. It stores:
 
 - `side`
-- `symbol`
+- `ticker`
 - `price`
 - `quantity`
 - `client_order_id`
@@ -182,12 +197,16 @@ connection wrapper, factory, or transport interface is needed.
 
 Configuration passed into `TcpClient`:
 
+- trader ID: locally configured stable identifier; current demo default is `1`
 - host: `127.0.0.1` by default
 - port: `9000` by default
 - connect timeout: explicit finite duration
 
-The host and port remain constructor-configurable. `9000` is a development
-default, not a server contract discovered in the repository.
+The trader ID, host, and port remain constructor-configurable. Assign a
+different trader ID to each configured client identity. This value is not
+transmitted or used by the server until the planned wire-contract update.
+`9000` is a development default, not a server contract discovered in the
+repository.
 
 ### `TcpError`
 
@@ -345,7 +364,7 @@ OrderRequest request = input_reader.getInput();
 
 ### Task 6: Add simple TCP client types (Complete)
 
-- Add `TcpClientConfig` with host, port, and finite timeout.
+- Add `TcpClientConfig` with configured TraderId, host, port, and finite timeout.
 - Add a small `TcpError` value carrying operation context and `errno`.
 - Add the `TcpClient` public interface with `connect`, `send`, `receive`, and
   `close`.
@@ -354,6 +373,7 @@ OrderRequest request = input_reader.getInput();
 **Acceptance criteria:**
 
 - [x] Configuration can override host, port, and timeout.
+- [x] Configuration stores the local demo's TraderId; it is not on the wire yet.
 - [x] `TcpError` preserves the failed operation and system error.
 - [x] `TcpClient` owns the connection lifecycle and exposes no raw socket to
   callers.
@@ -438,8 +458,8 @@ OrderRequest request = input_reader.getInput();
 - Add `ClientApplication` to coordinate the order pipeline and `TcpClient`.
 - Keep socket operations inside `TcpClient`.
 - Let `main` construct dependencies, run the application, and report failures.
-- Do not add a response printer until the response format is defined.
-- Defer receiving until the response format is defined.
+- The version 1 response format is defined, but the application does not yet
+  receive or present responses; that remains part of Task 23.
 
 **Acceptance criteria:**
 
@@ -457,318 +477,473 @@ OrderRequest request = input_reader.getInput();
 
 **Dependencies:** Tasks 8.
 
-### Phase 5: Backend request/response path
+### Completed Tasks 10-11: Initial wire contract and codecs
+
+- [x] Specify and document the initial version 1 AddOrder and response layouts.
+- [x] Implement the version 1 request decoder and response encoders.
+- [x] Cover golden vectors and malformed frames with focused tests.
+
+The existing version 1 request layout does not carry `TraderId`. The identity
+extension is planned separately; do not silently treat the old contract as
+already supporting stable trader ownership.
+
+### Phase 5: Matching core and identity
+
+The TCP gateway, client-side TraderId configuration, version 1 codecs, and
+matching-engine identity scaffold are already present. The wire format still
+omits TraderId, and the engine does not yet execute matching commands.
 
 ```text
-TCP gateway accepts connection and assigns SessionId
-    -> TCP bytes
-    -> assemble a complete frame
-    -> protocol::decodeAddOrder()
-        -> WireAddOrderRequest
-    -> gateway adapter attaches SessionId and maps domain fields
-        -> matching_core::AddOrderCommand
-    -> Sequencer
-    -> Journal
-    -> MatchingEngine
-    -> response value
-    -> protocol::encodeAccepted() or protocol::encodeRejected()
-    -> gateway sends response on the originating connection
+configured client TraderId
+    -> planned versioned AddOrder wire field
+    -> gateway decodes complete frame and retains SessionId for routing
+    -> sequencer stamps command once
+    -> journal records TraderId, client order key, sequence, timestamp
+    -> matching core validates and emits domain events
+    -> gateway routes response by SessionId and trade reports to both traders
 ```
 
-### Task 10: Define the initial wire contract
+### Existing backend foundations (complete)
 
-**Plan:**
+- [x] Version 1 request decoder and response encoders have focused tests.
+- [x] Gateway accepts connections, assigns `SessionId`, and dispatches complete
+  frames across fragmented/coalesced TCP reads.
+- [x] Matching state reserves `(TraderId, ClientOrderId)` in memory, generates
+  engine `OrderId` values, and checks trader ownership on active-order removal.
+- [x] Client configuration stores a `TraderId`; the current wire format does
+  not carry it.
 
-1. Compare the draft protocol with the current encoder, its golden test vector,
-   and the matching-core domain types. Record every mismatch.
-2. Resolve the symbol representation:
+These are foundations only. Do not count frame ingress as a completed
+request-to-engine path, or in-memory identity tracking as crash recovery.
 
-   - **Choice:** use a four-byte fixed ASCII ticker on the wire and map it to
-     `SymbolId` downstream.
-   - **Reason:** the client sends ticker text and should not need the server's
-     numeric symbol registry.
-   - **Trade-off:** downstream mapping needs a ticker lookup; the wire field
-     is limited to four characters.
+### Task 12: Complete order-book behavior and tests
 
-   The earlier client encoded a numeric `SymbolId`, while the draft described
-   an eight-byte symbol field. The selected contract matches the updated
-   client's four-byte ticker encoding.
-
-3. Specify the AddOrder frame header and payload: length semantics, type,
-   version, byte order, field order/size, and `client_msg_seq` behavior.
-4. Specify the initial Accepted/Rejected response fields, including
-   `ref_msg_seq` correlation and rejection codes.
-5. Define how malformed frames differ from well-formed but semantically
-   rejected orders, including connection handling and journal eligibility.
-6. Add request/response byte examples to `docs/protocol.md` and compare the
-   request example to the existing encoder test vector. Keep this task
-   documentation-only; implement any codec/client changes in Task 11.
-
-**Design note:** The request and response layouts, byte examples, message types,
-and rejection codes are specified in [`protocol.md`](../docs/protocol.md).
-Accepted responses are intentionally empty beyond the common header because
-`ref_msg_seq` correlates them to the request; rejected responses carry one
-reason-code byte. This keeps the first exchange small, but clients must retain
-their own `client_order_id`.
+Implement and test the order-book mechanics needed by the matching engine.
+Queue order is price first, then sequence number; timestamps are never priority
+keys.
 
 **Acceptance criteria:**
 
-- [x] Request and response layouts have exact field sizes, field order, and
-  byte order.
-- [x] The symbol representation and mapping are consistent with client and
-  backend domain types.
-- [x] Request sequence behavior is defined for the current one-order client.
-- [x] Accepted/rejected responses identify the originating client message.
-- [x] Syntax errors are distinguished from semantic order rejections, with
-  explicit malformed-frame and journaling behavior.
-- [x] The chosen design records its reason and trade-off.
+- [ ] Better prices have priority; orders at one price retain sequence order.
+- [ ] Removing an order updates both the price level and order index safely.
+- [ ] The book supports the operations needed for partial fills and removal
+  without losing resting-order priority.
 
 **Verification:**
 
-- [x] Add concrete request and response byte examples to the protocol document.
-- [x] Compare the request example with the current encoder test vector and list
-  any required client updates for the codec task.
-- [x] Review the draft against the gateway syntax and engine semantic
-  validation boundaries.
+- [ ] Add deterministic tests for price levels, FIFO priority, removal, and
+  partial-quantity updates.
+- [ ] Run `OrderBookTest` and the full CTest suite.
 
-**Dependencies:** Task 9.
+**Dependencies:** Existing `OrderBook` insertion/removal implementation.
 
 **Files likely touched:**
 
-- `docs/protocol.md`
-- `tasks/plan.md`
+- `backend/include/stock_exchange/matching_core/order_book.hpp`
+- `backend/src/matching_core/order_book.cpp`
+- `backend/tests/unit/matching_core/order_book_test.cpp`
 
-**Estimated scope:** Small: 2 files.
+**Estimated scope:** Small to medium: 3 files.
 
-### Task 11: Implement pure protocol codecs
+### Task 13: Implement AddOrder matching and semantic rejections
 
-- Decode request frames into a typed `WireAddOrderRequest` value and encode
-  typed responses under `backend/protocol`.
-- Validate framing, lengths, message type/version, and enum ranges only.
-- Keep socket I/O and business-semantic validation out of the codec.
-
-**Acceptance criteria:**
-
-- [x] Valid AddOrder frames decode to a `WireAddOrderRequest`.
-- [x] Invalid protocol syntax returns a parse error and produces no request object.
-- [x] Accepted/rejected results encode to the layouts defined in Task 10.
-- [x] Codec code has no socket, clock, or thread dependencies.
-
-**Verification:**
-
-- [x] Add deterministic golden-vector tests for request and response frames.
-- [x] Test malformed lengths, unsupported versions/types, and enum ranges.
-- [x] Build and run the focused protocol tests.
-
-**Dependencies:** Task 10.
-
-**Files likely touched:**
-
-- `backend/include/stock_exchange/protocol/`
-- `backend/src/protocol/`
-- `backend/tests/unit/protocol/`
-- `backend/CMakeLists.txt`
-
-**Estimated scope:** Medium: 4-5 files.
-
-### Checkpoint: Wire contract and codec
-
-- [x] Request/response byte vectors match the documented contract.
-- [x] Focused protocol tests pass.
-
-### Task 12: Implement the initial matching-engine command path
-
-- Define the AddOrder command and result/event types in `matching_core`.
-- Implement the pure engine operation using explicit sequence and timestamp
-  inputs.
-- Cover semantic rejection and insertion into the existing order book.
+Complete limit AddOrder behavior around the existing identity scaffold. The
+engine receives state, command, sequence, and timestamp explicitly, emits
+domain events, and performs no I/O, clock access, logging, or threading.
 
 **Acceptance criteria:**
 
-- [ ] Engine behavior is a pure state/command/sequence/timestamp operation.
-- [ ] Symbol, quantity, price, and duplicate-order semantics are validated by
-  the engine, not the gateway.
-- [ ] Engine outcomes are domain events that the backend can map to protocol
-  responses without adding wire-protocol dependencies to `matching_core`.
+- [ ] Validate configured symbols, positive price and quantity, and duplicate
+  `(TraderId, ClientOrderId)` keys in the engine.
+- [ ] Generate an engine `OrderId`; never reuse an accepted client-order key
+  after fill or removal.
+- [ ] Match crossing orders immediately at the resting order's price.
+- [ ] Preserve price/sequence priority and emit a trade report for both sides.
+- [ ] Keep protocol and gateway types out of matching-core public interfaces.
 
 **Verification:**
 
-- [ ] Add focused deterministic matching-engine tests.
-- [ ] Run matching-core tests and the full CTest suite.
+- [ ] Add deterministic tests for each accepted path and every AddOrder reject.
+- [ ] Assert no overfill, no trade outside either limit, and no crossed book
+  after matching.
+- [ ] Run matching-engine tests and the full CTest suite.
 
-**Dependencies:** Existing `OrderBook`; no other planned task.
+**Dependencies:** Task 12.
 
 **Files likely touched:**
 
 - `backend/include/stock_exchange/matching_core/`
 - `backend/src/matching_core/`
 - `backend/tests/unit/matching_core/`
-- `backend/CMakeLists.txt`
 
 **Estimated scope:** Medium: 4-5 files.
 
-### Task 13: Add the sequencer
+### Task 14: Implement cancel, modify, and quantity reconciliation
 
-- Assign a monotonically increasing sequence and timestamp to each
-  well-formed command.
+Add owner-checked cancel/modify behavior. A modify quantity is the new total;
+side and symbol cannot change.
+
+**Acceptance criteria:**
+
+- [ ] Only the owning `TraderId` can cancel or modify an order.
+- [ ] Reject a new total quantity that is not greater than the filled quantity.
+- [ ] Reducing quantity preserves queue position; increasing quantity or
+  changing price loses it.
+- [ ] A crossing modify matches immediately at the resting order's price.
+- [ ] For each accepted order, total quantity equals filled plus open plus
+  cancelled quantity.
+- [ ] Filled and cancelled client-order IDs remain reserved.
+
+**Verification:**
+
+- [ ] Add focused success and rejection tests for cancel, modify, and ownership.
+- [ ] Assert quantity reconciliation and trade reports to both traders.
+- [ ] Run matching-engine tests and the full CTest suite.
+
+**Dependencies:** Task 13.
+
+**Files likely touched:**
+
+- `backend/include/stock_exchange/matching_core/`
+- `backend/src/matching_core/`
+- `backend/tests/unit/matching_core/`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Task 15: Add a fixed-seed reference matcher
+
+Build a deliberately simple reference matcher and compare it with the
+production matching core.
+
+**Acceptance criteria:**
+
+- [ ] Fixed-seed command sequences produce equivalent trades and remaining
+  book state in both matchers.
+- [ ] Quantity reconciliation holds throughout the generated sequences.
+- [ ] Automatic failure shrinking remains deferred.
+
+**Verification:**
+
+- [ ] Run deterministic differential tests with documented seeds.
+- [ ] Run the matching-core and full CTest suites.
+
+**Dependencies:** Tasks 12-14.
+
+**Files likely touched:**
+
+- `backend/tests/reference/`
+- `backend/tests/unit/matching_core/`
+- `backend/CMakeLists.txt`
+
+**Estimated scope:** Medium: 3-5 files.
+
+### Phase 6: Wire identity, sequencing, and persistence
+
+### Task 16: Decide and document the TraderId wire version
+
+The current version 1 layout is already documented and tested. Decide how to
+add the configured identity without silently changing that contract.
+
+**Acceptance criteria:**
+
+- [ ] Choose whether to introduce a new protocol version or revise version 1
+  before it has external consumers.
+- [ ] Update `docs/protocol.md` with the selected field layout and compatibility
+  behavior.
+- [ ] Create `docs/design.md` with the identity/version choice, reason, and
+  trade-off; repair the currently dangling design-document link.
+- [ ] Remove stale `(SessionId, ClientOrderId)` ownership and
+  cancel-on-disconnect claims.
+- [ ] Document that the server trusts `TraderId`; this is not authentication.
+
+**Verification:**
+
+- [ ] Review byte lengths, offsets, version behavior, and examples against the
+  chosen contract.
+- [ ] Obtain user approval for the compatibility choice before codec changes.
+
+**Dependencies:** Tasks 13-15.
+
+**Files likely touched:**
+
+- `docs/protocol.md`
+- `docs/design.md`
+
+**Estimated scope:** Small: 2 files.
+
+### Task 17: Encode the configured TraderId on the client
+
+Flow the existing client-config value into the order request and encode it
+according to the approved wire contract.
+
+**Acceptance criteria:**
+
+- [ ] Each configured client uses its own stable `TraderId`; the demo default
+  is not presented as unique for multiple clients.
+- [ ] The order request includes the configured ID without adding
+  authentication.
+- [ ] `SessionId` is not used as order identity.
+
+**Verification:**
+
+- [ ] Add client tests proving configured IDs appear in the expected frame.
+- [ ] Run client protocol and full CTest suites.
+
+**Dependencies:** Task 16.
+
+**Files likely touched:**
+
+- `include/stock_exchange/client/`
+- `src/client/protocol/`
+- `tests/unit/client/protocol/`
+
+**Estimated scope:** Medium: 3-5 files.
+
+### Task 18: Decode TraderId in the backend wire request
+
+Update the typed backend request and decoder to read the identity field using
+the contract approved in Task 16.
+
+**Acceptance criteria:**
+
+- [ ] `WireAddOrderRequest` contains the decoded `TraderId`.
+- [ ] Invalid or incomplete identity bytes produce the protocol-defined error.
+- [ ] Protocol code remains independent of gateway and matching-core behavior.
+
+**Verification:**
+
+- [ ] Add valid, malformed, and multi-trader golden-vector tests.
+- [ ] Run frame-decoder and full CTest suites.
+
+**Dependencies:** Task 16.
+
+**Files likely touched:**
+
+- `backend/include/stock_exchange/protocol/`
+- `backend/src/protocol/`
+- `backend/tests/unit/protocol/`
+
+**Estimated scope:** Medium: 3-5 files.
+
+### Task 19: Add the sequencer
+
+Assign one monotonic `SeqNo` and capture each command's arrival timestamp
+exactly once before journaling. Pass both values explicitly to the engine.
 
 **Acceptance criteria:**
 
 - [ ] Sequence numbers are monotonic.
-- [ ] Timestamp values are attached to commands and passed explicitly to the
-  matching engine.
-- [ ] The matching engine remains independent of clocks.
+- [ ] Matching never reads a clock; timestamps are data, not priority keys.
+- [ ] Replaying the same command with the same sequence and timestamp yields
+  the same events.
 
 **Verification:**
 
-- [ ] Test sequence assignment and timestamp propagation with fixed values.
-- [ ] Run matching-core and sequencer tests.
+- [ ] Test sequence assignment and timestamp propagation using fixed inputs.
+- [ ] Run sequencer and matching-core tests.
 
-**Dependencies:** Task 12.
+**Dependencies:** Tasks 13-15, 17, and 18.
 
 **Files likely touched:**
 
 - `backend/include/stock_exchange/sequencer/`
 - `backend/src/sequencer/`
 - `backend/tests/unit/sequencer/`
-- `backend/CMakeLists.txt`
 
-**Estimated scope:** Medium: 4-5 files.
+**Estimated scope:** Small to medium: 3-4 files.
 
-### Task 14: Add the command journal
+### Task 20: Add the command journal and deterministic replay
 
-- Append sequenced, well-formed commands before engine execution.
-- Replay journaled commands in their stored sequence and timestamp order.
-- Keep malformed wire frames outside the journal API.
+Journal well-formed commands with `TraderId`, client-order identity, sequence,
+and the single captured arrival timestamp. Malformed frames never enter the
+journal.
 
 **Acceptance criteria:**
 
-- [ ] Journal records contain the fields defined by the journal format.
-- [ ] Append and replay preserve command, sequence, and timestamp values.
-- [ ] Journal failures are reported; commands are not processed as successfully
-  journaled when append fails.
+- [ ] Journal records include `TraderId`; `SessionId` is not used as order
+  ownership or recovery identity.
+- [ ] Hand each record to the OS with `write()` before acknowledging a change.
+- [ ] State the guarantee accurately: process-crash recovery is targeted;
+  power-loss durability is not promised and per-order `fsync` is not used.
+- [ ] Replay preserves command order, timestamps, queue priority, and events.
+- [ ] Journal append failures are surfaced and do not produce success-shaped
+  responses.
 
 **Verification:**
 
-- [ ] Test append, replay ordering, incomplete tail handling, and append errors.
-- [ ] Verify replay produces the same matching-engine output as live execution.
+- [ ] Test append, replay, incomplete-tail handling, and append failures.
+- [ ] Compare live and replayed trade-output hashes.
+- [ ] Measure `fsync` cost separately from the normal write path.
 
-**Dependencies:** Task 13.
+**Dependencies:** Task 19.
 
 **Files likely touched:**
 
 - `backend/include/stock_exchange/journal/`
 - `backend/src/journal/`
 - `backend/tests/unit/journal/`
-- `backend/CMakeLists.txt`
+- `docs/protocol.md`
 
-**Estimated scope:** Medium: 3-5 files.
+**Estimated scope:** Medium: 4-5 files.
 
-### Checkpoint: Matching and persistence foundations
+### Task 21: Implement crash recovery and retry verification
 
-- [ ] Matching engine, sequencer, and journal tests pass.
-- [ ] Replay output matches live output.
-
-### Task 15: Implement gateway connection and frame ingress
-
-- Add the TCP gateway listener and accept client connections.
-- Assign a `SessionId` to each accepted connection and manage its lifetime.
-- Assemble complete length-prefixed frames from the TCP byte stream.
-- Identify sessions by connection only; do not add credentials or
-  authentication in this phase.
+Rebuild matching state by replaying the journal. Snapshots remain deferred.
 
 **Acceptance criteria:**
 
-- [ ] The listener uses an explicit endpoint configuration.
-- [ ] Each accepted connection receives one stable `SessionId`.
-- [ ] Session identification does not introduce authentication or credentials.
-- [ ] Connection close releases its resources exactly once.
-- [ ] Fragmented and coalesced TCP data yields complete frames without loss.
+- [ ] Recovery preserves remaining quantity, queue position, ownership, and
+  used `(TraderId, ClientOrderId)` keys.
+- [ ] Engine-generated `OrderId` allocation continues without reusing IDs.
+- [ ] Repeating a previously accepted client-order key after restart is
+  rejected deterministically.
+- [ ] Recovery claims process-crash durability only, not power-loss durability.
 
 **Verification:**
 
-- [ ] Test successful accept, unavailable endpoint, client disconnect, and
-  fragmented/coalesced frame delivery.
+- [ ] Add process-kill (`kill -9`) recovery and retry tests.
+- [ ] Verify live and recovered state and trade outputs match.
+- [ ] Run journal, matching-core, and full CTest suites.
+
+**Dependencies:** Task 20.
+
+**Files likely touched:**
+
+- `backend/src/journal/`
+- `backend/src/matching_core/`
+- `backend/tests/`
+
+**Estimated scope:** Medium: 4-5 files.
+
+### Phase 7: End-to-end gateway and delivery
+
+### Task 22: Map decoded requests into the backend pipeline
+
+Use the existing gateway frame ingress as the transport foundation. Decode
+complete frames, map the trusted `TraderId` and request fields into commands,
+then send valid commands through sequencing, journaling, and matching.
+
+**Acceptance criteria:**
+
+- [ ] Malformed frames are rejected before sequencing and are never journaled.
+- [ ] Well-formed semantic rejects follow the journal policy and receive
+  domain outcomes.
+- [ ] `TraderId` determines order ownership; `SessionId` is retained only for
+  response routing.
+- [ ] Disconnecting a client does not cancel its orders or change ownership.
+
+**Verification:**
+
+- [ ] Test valid request mapping, malformed-frame exclusion, and semantic reject
+  handling at the gateway boundary.
 - [ ] Run the full CTest suite.
 
-**Dependencies:** Task 9.
+**Dependencies:** Tasks 16-21.
 
 **Files likely touched:**
 
 - `backend/include/stock_exchange/gateway/`
 - `backend/src/gateway/`
 - `backend/tests/unit/gateway/`
-- `backend/CMakeLists.txt`
 
-**Estimated scope:** Medium: 4-5 files.
+**Estimated scope:** Medium: 3-5 files.
 
-### Task 16: Map decoded requests to domain commands
+### Task 23: Complete response routing and end-to-end behavior
 
-- Map each decoded `WireAddOrderRequest` to a
-  `matching_core::AddOrderCommand`.
-- Attach the connection's `SessionId` and convert fields to domain types.
-- Keep semantic order validation in `matching_core`.
+Map engine outcomes to wire responses, route them to the originating
+`SessionId`, and send trade reports to both participating traders.
 
 **Acceptance criteria:**
 
-- [ ] The adapter preserves request fields and adds the owning `SessionId`.
-- [ ] Wire syntax validation stays in `backend/protocol`; business validation stays
-  in `matching_core`.
-- [ ] No malformed frame or failed conversion enters sequencing or journaling.
+- [ ] Accepted and rejected requests return correlated responses.
+- [ ] Every trade report is delivered to both buyer and seller.
+- [ ] Reconnecting with a new `SessionId` does not change order ownership.
+- [ ] The client receives and handles the complete response frame.
 
 **Verification:**
 
-- [ ] Test mapping valid wire requests and rejecting failed conversions.
-- [ ] Run gateway and full CTest suites.
+- [ ] Add end-to-end tests for accepted, rejected, malformed, reconnect, and
+  two-sided trade-report flows.
+- [ ] Run the full CTest suite.
 
-**Dependencies:** Tasks 11 and 15.
+**Dependencies:** Task 22.
 
 **Files likely touched:**
 
 - `backend/src/gateway/`
 - `backend/tests/unit/gateway/`
-- `backend/CMakeLists.txt`
+- `src/client/application/`
+- `tests/unit/client/application/`
 
 **Estimated scope:** Medium: 4-5 files.
 
-### Task 17: Complete the AddOrder response path
+### Phase 8: Performance and project documentation
 
-- Process the domain command through sequencing, journaling, and the matching
-  engine.
-- Map the engine outcome to a response value, encode it, and send it on the
-  originating connection.
-- Return defined syntax errors without creating or journaling a domain command.
+### Task 24: Add load tests and report benchmark results
+
+Measure the completed order path before considering optimization.
 
 **Acceptance criteria:**
 
-- [ ] A valid AddOrder request reaches the engine and produces a correlated
-  response.
-- [ ] Semantic engine rejections are returned as protocol rejections.
-- [ ] The client can receive the complete response frame.
+- [ ] Report throughput and p50, p99, and p99.9 latency.
+- [ ] Include hardware, build type, workload, and durability mode.
+- [ ] Compare the result with the target of at least 100,000 orders per second.
+- [ ] Keep benchmarks in Release builds and measure `fsync` separately.
 
 **Verification:**
 
-- [ ] Add a local client/server integration test covering request, journal,
-  engine, and response.
-- [ ] Run the full CTest suite.
+- [ ] Run the documented benchmark workload and retain its reproducible command.
+- [ ] Run ThreadSanitizer for any threaded code.
 
-**Dependencies:** Tasks 12, 13, 14, and 16.
+**Dependencies:** Task 23.
 
 **Files likely touched:**
 
-- `backend/src/gateway/`
-- `backend/src/`
 - `backend/tests/`
 - `backend/CMakeLists.txt`
-- `CMakeLists.txt`
+- `docs/testing_and_benchmarks.md`
 
-**Estimated scope:** Medium: 4-5 files.
+**Estimated scope:** Medium: 3-5 files.
 
-### Checkpoint: Backend response path
+### Task 25: Update the README with verified behavior
 
-- [ ] A client request receives an accepted or rejected response.
-- [ ] Malformed requests are not journaled.
-- [ ] The complete test suite passes.
+Document only behavior that has passed the corresponding tests or benchmark.
+Mark deferred work explicitly.
+
+**Acceptance criteria:**
+
+- [ ] Explain architecture, build/run, measured results, and limitations.
+- [ ] State process-crash versus power-loss guarantees accurately.
+- [ ] List deferred snapshots, replication, memory pools, symbol sharding,
+  failure shrinking, and replay inspector as future work.
+
+**Verification:**
+
+- [ ] Check documented commands against the repository and benchmark evidence.
+
+**Dependencies:** Task 24.
+
+**Files likely touched:**
+
+- `README.md`
+
+**Estimated scope:** Small: 1 file.
+
+### Checkpoint: Matching correctness
+
+- [ ] Order-book, matching, rejection, modify/cancel, reference matcher, and
+  quantity reconciliation tests pass.
+
+### Checkpoint: Persistence and recovery
+
+- [ ] Journal replay matches live output.
+- [ ] Process-kill recovery and retry tests pass.
+
+### Checkpoint: End-to-end and performance
+
+- [ ] Gateway routes requests and responses with stable TraderId ownership.
+- [ ] Full tests pass and benchmark results include the required context.
+- [ ] README reports only verified behavior.
 
 ## Rules
 
@@ -778,13 +953,17 @@ their own `client_order_id`.
 - Keep `OrderRequest` as data only.
 - Keep client code independent from matching-engine internals.
 - Keep `matching_core` independent of transport, clocks, threads, and logging.
+- `TraderId` is configured by the client and trusted by the server; it is not
+  authentication.
+- `SessionId` routes responses only; it is not order identity or ownership.
 - Do not journal malformed frames.
 
-## Out of Scope for the First Backend Slice
+## Deferred from Tier 1
 
-- Authentication and risk checks.
-- Multiple order types.
-- Reconnection and retry policies.
+- Login/authentication, databases, account ledgers, settlement, risk checks,
+  and UI.
+- Snapshots, replication, memory pools, symbol sharding until benchmarks
+  justify it, automatic failure shrinking, and replay inspector.
 
 ## Risks and Mitigations
 
@@ -800,7 +979,15 @@ their own `client_order_id`.
 | Refactor changes frame bytes | High | Reuse existing reader and encoder unchanged; compare pipeline output with the existing encoder test vector. |
 | Tests only validate internals, not entry behavior | Medium | Build and run the executable with a valid standard-input order at the Phase 2 checkpoint. |
 | Existing uncommitted client work is disrupted | Medium | Extend the existing plan and preserve current public APIs; do not rewrite completed tasks. |
+| TraderId config is mistaken for authentication | High | Document that the configured ID is trusted and not authenticated; keep login out of scope. |
+| Stable identity is lost on restart | High | Persist TraderId/client-order keys and rebuild them by journal replay before acknowledging the integrated path. |
+| Wire identity breaks the fixed version 1 layout | High | Decide protocol versioning before changing the encoder or decoder; preserve the old layout or explicitly version the new one. |
 
 ## Open Questions
 
-- None for Task 10. Task 11 implements the documented contract.
+- Which wire-versioning policy will carry `TraderId`: introduce a new protocol
+  version or revise version 1 before it has external consumers?
+- How will the configured symbol set map to `SymbolId` at server startup?
+- Should market-order behavior be included in Tier 1? The current wire contract
+  is limit-order-only, and the existing `OrderType::market` has no defined
+  execution semantics yet.

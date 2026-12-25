@@ -17,6 +17,16 @@ target_include_directories(gateway
         include
 )
 
+add_library(wire_protocol
+    src/protocol/frame_decoder.cpp
+    src/protocol/frame_encoder.cpp
+)
+
+target_include_directories(wire_protocol
+    PUBLIC
+        include
+)
+
 add_executable(order_book_test
     tests/unit/matching_core/order_book_test.cpp
 )
@@ -28,6 +38,18 @@ target_link_libraries(order_book_test
 )
 
 gtest_discover_tests(order_book_test)
+
+add_executable(matching_engine_test
+    tests/unit/matching_core/matching_engine_test.cpp
+)
+
+target_link_libraries(matching_engine_test
+    PRIVATE
+        matching_core
+        GTest::gtest_main
+)
+
+gtest_discover_tests(matching_engine_test)
 
 add_executable(gateway_config_test
     tests/unit/gateway/gateway_config_test.cpp
@@ -56,3 +78,27 @@ target_link_libraries(gateway_test
 )
 
 gtest_discover_tests(gateway_test)
+
+add_executable(frame_decoder_test
+    tests/unit/protocol/frame_decoder_test.cpp
+)
+
+target_link_libraries(frame_decoder_test
+    PRIVATE
+        wire_protocol
+        GTest::gtest_main
+)
+
+gtest_discover_tests(frame_decoder_test)
+
+add_executable(frame_encoder_test
+    tests/unit/protocol/frame_encoder_test.cpp
+)
+
+target_link_libraries(frame_encoder_test
+    PRIVATE
+        wire_protocol
+        GTest::gtest_main
+)
+
+gtest_discover_tests(frame_encoder_test)

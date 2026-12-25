@@ -1,15 +1,17 @@
 #include <stock_exchange/matching_core/order_book.hpp>
 
+#include <iterator>
+
 namespace stock_exchange::matching_core {
 
-AddOrderResult OrderBook::addOrder(const Order& order) {
-    const OrderKey order_key{order.session, order.client_order_id};
-    if (order_lookup.contains(order_key)) {
-        return AddOrderResult::duplicate_order;
+bool OrderBook::addOrder(const Order& order) {
+    if (order_lookup.contains(order.order_id)) {
+        return false;
     }
 
-    order_nodes.push_back(OrderNode{order});
-    OrderNode* new_order = &order_nodes.back();
+    order_nodes.push_back(OrderNode{.order = order});
+    const auto order_iterator = std::prev(order_nodes.end());
+    OrderNode* new_order = &*order_iterator;
 
     if (order.side == Side::buy) {
         PriceLevel& price_level = bid_levels[order.price];
@@ -35,8 +37,62 @@ AddOrderResult OrderBook::addOrder(const Order& order) {
         price_level.last_order = new_order;
     }
 
-    order_lookup.emplace(order_key, new_order);
-    return AddOrderResult::added;
+    order_lookup.emplace(order.order_id, order_iterator);
+    return true;
+}
+
+bool OrderBook::removeOrder(OrderId order_id) {
+    const auto order_iterator = order_lookup.find(order_id);
+    if (order_iterator == order_lookup.end()) {
+        return false;
+    }
+
+    OrderNode& order_node = *order_iterator->second;
+    if (order_node.order.side == Side::buy) {
+        const auto level_iterator = bid_levels.find(order_node.order.price);
+        if (level_iterator == bid_levels.end()) {
+            return false;
+        }
+
+        PriceLevel& price_level = level_iterator->second;
+        if (order_node.previous == nullptr) {
+            price_level.first_order = order_node.next;
+        } else {
+            order_node.previous->next = order_node.next;
+        }
+        if (order_node.next == nullptr) {
+            price_level.last_order = order_node.previous;
+        } else {
+            order_node.next->previous = order_node.previous;
+        }
+        if (price_level.first_order == nullptr) {
+            bid_levels.erase(level_iterator);
+        }
+    } else {
+        const auto level_iterator = ask_levels.find(order_node.order.price);
+        if (level_iterator == ask_levels.end()) {
+            return false;
+        }
+
+        PriceLevel& price_level = level_iterator->second;
+        if (order_node.previous == nullptr) {
+            price_level.first_order = order_node.next;
+        } else {
+            order_node.previous->next = order_node.next;
+        }
+        if (order_node.next == nullptr) {
+            price_level.last_order = order_node.previous;
+        } else {
+            order_node.next->previous = order_node.previous;
+        }
+        if (price_level.first_order == nullptr) {
+            ask_levels.erase(level_iterator);
+        }
+    }
+
+    order_nodes.erase(order_iterator->second);
+    order_lookup.erase(order_iterator);
+    return true;
 }
 
 }  // namespace stock_exchange::matching_core

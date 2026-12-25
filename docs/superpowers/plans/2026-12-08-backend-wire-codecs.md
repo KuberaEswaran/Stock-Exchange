@@ -243,12 +243,12 @@ Use the 41-byte AddOrder example from `docs/protocol.md`:
 
 ```cpp
 constexpr std::array<std::uint8_t, 41> add_order_frame{
-    0x27, 0x00, 0x01, 0x01,
+    0x00, 0x27, 0x01, 0x01,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x41, 0x41, 0x50, 0x4C,
-    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-    0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11,
-    0x28, 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21,
+    0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01,
+    0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
 };
 
 const auto result = decodeAddOrder(add_order_frame);
@@ -289,7 +289,7 @@ returns an error.
 
 - [x] **Step 4: Implement the wire request decoder**
 
-Decode little-endian integers without unaligned loads or out-of-bounds reads.
+Decode big-endian integers without unaligned loads or out-of-bounds reads.
 Require a frame length prefix that matches the supplied complete frame.
 Classify body lengths 0, below 10, or above 39 as `invalid_frame_length` with
 no sequence. For a decodable message header, classify an AddOrder body length
@@ -338,17 +338,17 @@ git commit -m "feat: decode version one add order frames"
 Test `encodeAccepted({.ref_msg_seq = 0})` against:
 
 ```text
-0A 00 02 01 00 00 00 00 00 00 00 00
+00 0A 02 01 00 00 00 00 00 00 00 00
 ```
 
 Test `encodeRejected({.ref_msg_seq = 0, .reason = RejectionReason::unknown_symbol})`
 against:
 
 ```text
-0B 00 03 01 00 00 00 00 00 00 00 00 02
+00 0B 03 01 00 00 00 00 00 00 00 00 02
 ```
 
-Also test a non-zero reference sequence so little-endian encoding is verified
+Also test a non-zero reference sequence so big-endian encoding is verified
 for all eight bytes. Add one assertion for each rejection code from 1 through 5.
 
 - [x] **Step 2: Add encoder declarations and a failing stub**
@@ -370,7 +370,7 @@ Expected: tests fail because the temporary implementation returns empty frames.
 - [x] **Step 4: Implement the response encoders**
 
 Encode message type, version 1, `ref_msg_seq`, and response payload in the
-documented little-endian layout. Accepted has an empty payload and body length
+documented big-endian layout. Accepted has an empty payload and body length
 10. Rejected has one reason byte and body length 11.
 
 - [x] **Step 5: Add deterministic random-byte robustness coverage**

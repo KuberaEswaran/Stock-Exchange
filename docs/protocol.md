@@ -11,7 +11,7 @@ paths such as `<stock_exchange/matching_core/order.hpp>`.
 
 ## 1. Wire protocol
 
-- Integers are little-endian. Signed prices use two's-complement `i64`.
+- Integers are big-endian. Signed prices use two's-complement `i64`.
 - A frame is `[u16 length][u8 message_type][u8 version][u64 sequence][payload]`.
   `length` counts bytes after the two-byte length field, including the message
   header and payload.
@@ -35,7 +35,7 @@ The payload is exactly 29 bytes, in this order:
 - `client_order_id`: `u64`.
 
 The initial AddOrder message represents a limit order; it has no order-type
-field. The two-byte length value is `39` (`27 00`), and the complete frame is
+field. The two-byte length value is `39` (`00 27`), and the complete frame is
 41 bytes. The wire decoder preserves ticker text; a downstream adapter maps it
 to a `SymbolId`. Symbol existence is a business rule, not wire syntax. This
 avoids requiring the client to share the server's numeric symbol registry, at
@@ -44,10 +44,10 @@ the cost of a ticker lookup downstream.
 ### Initial responses
 
 - **Accepted** has message type `2` and an empty payload. Its length is `10`
-  (`0A 00`), for a 12-byte complete frame. The response type and echoed
+  (`00 0A`), for a 12-byte complete frame. The response type and echoed
   `ref_msg_seq` identify the accepted request; no redundant order ID is sent.
 - **Rejected** has message type `3` and a one-byte `reason_code` payload. Its
-  length is `11` (`0B 00`), for a 13-byte complete frame.
+  length is `11` (`00 0B`), for a 13-byte complete frame.
 
 Rejected response codes are:
 
@@ -64,29 +64,29 @@ Codes `2`-`5` describe semantic order rejections, not wire syntax errors.
 
 Spaces separate bytes; line breaks group fields. This AddOrder vector matches
 the client encoder's golden test: buy AAPL, sequence zero, and representative
-little-endian price, quantity, and client-order-ID values.
+big-endian price, quantity, and client-order-ID values.
 
 ```text
-27 00
+00 27
 01 01 00 00 00 00 00 00 00 00
 00
 41 41 50 4C
-01 02 03 04 05 06 07 08
-18 17 16 15 14 13 12 11
-28 27 26 25 24 23 22 21
+08 07 06 05 04 03 02 01
+11 12 13 14 15 16 17 18
+21 22 23 24 25 26 27 28
 ```
 
 Accepted response for `ref_msg_seq = 0`:
 
 ```text
-0A 00
+00 0A
 02 01 00 00 00 00 00 00 00 00
 ```
 
 Rejected response for `ref_msg_seq = 0`, `UnknownSymbol`:
 
 ```text
-0B 00
+00 0B
 03 01 00 00 00 00 00 00 00 00
 02
 ```

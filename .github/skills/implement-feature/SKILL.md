@@ -1,8 +1,8 @@
 ---
-description: Implement one small feature or step of the exchange, with tests
-agent: agent
+name: implement-feature
+description: "Implement one small feature or step of the exchange, with tests"
+disable-model-invocation: true
 ---
-
 Implement: ${input:feature:Describe the feature or step}
 
 ## Steps

@@ -5,7 +5,8 @@
 namespace stock_exchange::matching_core {
 
 using SymbolId = std::uint32_t;
-using SessionId = std::uint32_t;
+using TraderId = std::uint64_t;
+using OrderId = std::uint64_t;
 using ClientOrderId = std::uint64_t;
 using ClientMessageSeq = std::uint64_t;
 using PriceTicks = std::int64_t;

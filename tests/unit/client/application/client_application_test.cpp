@@ -94,8 +94,8 @@ public:
         }
 
         const std::size_t payload_size =
-            static_cast<std::size_t>(header[0]) |
-            (static_cast<std::size_t>(header[1]) << 8);
+            (static_cast<std::size_t>(header[0]) << 8) |
+            static_cast<std::size_t>(header[1]);
         BinaryFrame frame(header.begin(), header.end());
         frame.resize(header.size() + payload_size);
         if (!receive_exactly(client, frame.data() + header.size(),
@@ -134,10 +134,10 @@ TEST(ClientApplicationTest, Run_WithAvailableServer_SendsEncodedOrder) {
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(server.receive_frame(),
               (BinaryFrame{
-                  39, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                  0, 39, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                   0x41, 0x41, 0x50, 0x4C,
-                  100, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0,
-                  42, 0, 0, 0, 0, 0, 0, 0,
+                  0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 10,
+                  0, 0, 0, 0, 0, 0, 0, 42,
               }));
 }
 

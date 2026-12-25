@@ -109,7 +109,7 @@ public:
                 }
                 received_bytes += static_cast<std::size_t>(received);
             }
-            const std::array<char, 2> response_header{{3, 0}};
+            const std::array<char, 2> response_header{{0, 3}};
             const std::array<char, 3> response_payload{{9, 8, 7}};
             send(client, response_header.data(), response_header.size(), 0);
             send(client, response_payload.data(), response_payload.size(), 0);
@@ -130,6 +130,7 @@ TEST(TcpClientTest, DefaultConfigUsesLocalDevelopmentEndpoint) {
     EXPECT_EQ(config.host, "127.0.0.1");
     EXPECT_EQ(config.port, 9000);
     EXPECT_EQ(config.timeout, std::chrono::seconds{5});
+    EXPECT_EQ(config.trader_id, 1);
 }
 
 TEST(TcpClientTest, CustomConfigStoresEndpointAndTimeout) {
@@ -137,11 +138,13 @@ TEST(TcpClientTest, CustomConfigStoresEndpointAndTimeout) {
         .host = "localhost",
         .port = 9100,
         .timeout = std::chrono::milliseconds{250},
+        .trader_id = 42,
     };
 
     EXPECT_EQ(config.host, "localhost");
     EXPECT_EQ(config.port, 9100);
     EXPECT_EQ(config.timeout, std::chrono::milliseconds{250});
+    EXPECT_EQ(config.trader_id, 42);
 }
 
 TEST(TcpClientTest, SendBeforeConnectReturnsError) {
@@ -192,7 +195,7 @@ TEST(TcpClientTest, ConnectSendReceiveAndCloseUsesLocalServer) {
     const auto response = client.receive();
 
     ASSERT_TRUE(response.has_value());
-    EXPECT_EQ(*response, (BinaryFrame{3, 0, 9, 8, 7}));
+    EXPECT_EQ(*response, (BinaryFrame{0, 3, 9, 8, 7}));
     client.close();
     client.close();
 }
