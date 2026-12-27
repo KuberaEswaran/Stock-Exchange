@@ -14,6 +14,7 @@ enum class OrderType {
     market,
 };
 
+// Original order details (unchanged by partial fills).
 struct Order {
     SymbolId symbol{};
     TraderId trader_id{};

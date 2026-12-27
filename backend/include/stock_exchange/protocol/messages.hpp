@@ -6,6 +6,7 @@
 
 namespace stock_exchange::protocol {
 
+// Complete big-endian wire frame bytes.
 using Frame = std::vector<std::uint8_t>;
 
 enum class WireSide : std::uint8_t {
@@ -13,6 +14,7 @@ enum class WireSide : std::uint8_t {
     sell = 1,
 };
 
+// Version 1 omits TraderId.
 struct WireAddOrderRequest {
     std::uint64_t client_msg_seq{};
     WireSide side{};

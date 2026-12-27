@@ -21,17 +21,20 @@
   generates engine `OrderId` values.
 - [x] Matching-engine removal checks that the caller owns the active order.
 - [x] Client config stores a `TraderId`; it is not on the wire yet.
+- [x] Protocol documentation states that `SessionId` is routing-only and that
+  version 1 does not carry the `TraderId` required for stable ownership.
 
 These foundations do not implement matching, persistent identity, replay, or
 the end-to-end request path.
 
 ## Remaining backend work
 
-- [ ] Task 12: Complete order-book behavior and tests.
-- [ ] Task 13: Implement AddOrder matching and semantic rejections.
+- [x] Task 12: Complete order-book behavior and tests.
+- [x] Task 13: Implement AddOrder matching and semantic rejections.
 - [ ] Task 14: Implement cancel, modify, and quantity reconciliation.
 - [ ] Task 15: Add a fixed-seed reference matcher and differential tests.
-- [ ] Task 16: Decide and document the TraderId wire version.
+- [ ] Task 16: Decide and document the versioned TraderId wire contract; the
+  current version 1 identity gap and stale ownership rules are documented.
 - [ ] Task 17: Encode configured TraderId on the client.
 - [ ] Task 18: Decode TraderId in the backend wire request.
 - [ ] Task 19: Add the sequencer; capture arrival time once.

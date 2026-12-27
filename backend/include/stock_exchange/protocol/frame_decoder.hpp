@@ -20,9 +20,11 @@ enum class DecodeErrorCode {
 
 struct DecodeError {
     DecodeErrorCode code{};
+    // Set only when the message header was readable.
     std::optional<std::uint64_t> client_msg_seq;
 };
 
+// Syntax checks only; business rules belong in MatchingEngine.
 std::expected<WireAddOrderRequest, DecodeError> decodeAddOrder(
     std::span<const std::uint8_t> frame);
 

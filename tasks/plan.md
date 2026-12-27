@@ -42,9 +42,10 @@ requests or connect them to the matching core.
 
 Matching, semantic validation, modify/cancel behavior, sequencer, journal,
 replay, crash recovery, and the complete gateway response path are still
-future work. The current protocol and journal notes also contain stale
-SessionId-based ownership rules; a planned wire-contract task must align them
-with stable `TraderId` ownership before end-to-end integration.
+future work. The protocol docs now state that `SessionId` is routing metadata
+and that version 1 omits `TraderId`. The wire-version choice and journal record
+layout remain open, so the existing wire path does not yet provide stable
+trader ownership.
 
 ## Safe Refactor Boundary
 
@@ -557,7 +558,11 @@ domain events, and performs no I/O, clock access, logging, or threading.
   `(TraderId, ClientOrderId)` keys in the engine.
 - [ ] Generate an engine `OrderId`; never reuse an accepted client-order key
   after fill or removal.
-- [ ] Match crossing orders immediately at the resting order's price.
+- [ ] Match crossing orders immediately at the resting order's price,
+  covering full fills, partial fills (resting and incoming), and multi-level
+  matches.
+- [ ] Explicitly decide and handle `OrderType::market` in Tier 1 (either
+  implement defined market-order execution or explicitly reject it).
 - [ ] Preserve price/sequence priority and emit a trade report for both sides.
 - [ ] Keep protocol and gateway types out of matching-core public interfaces.
 
@@ -586,6 +591,8 @@ side and symbol cannot change.
 **Acceptance criteria:**
 
 - [ ] Only the owning `TraderId` can cancel or modify an order.
+- [ ] Reject cancel/modify for unknown or already-closed orders, non-owners,
+  and attempts to change side or symbol.
 - [ ] Reject a new total quantity that is not greater than the filled quantity.
 - [ ] Reducing quantity preserves queue position; increasing quantity or
   changing price loses it.
@@ -639,22 +646,35 @@ production matching core.
 
 ### Phase 6: Wire identity, sequencing, and persistence
 
-### Task 16: Decide and document the TraderId wire version
+### Task 16: Decide and document the versioned wire contract
 
-The current version 1 layout is already documented and tested. Decide how to
-add the configured identity without silently changing that contract.
+The current version 1 layout is documented and tested, but does not carry
+`TraderId`, does not include `OrderId` in `Accepted` (its payload is currently
+empty), and defines only `AddOrder`, `Accepted`, and `Rejected`. The protocol
+docs now make the identity gap and stable-ownership rules explicit. Decide how
+to extend the wire contract without silently changing the current version 1
+baseline.
 
 **Acceptance criteria:**
 
 - [ ] Choose whether to introduce a new protocol version or revise version 1
   before it has external consumers.
-- [ ] Update `docs/protocol.md` with the selected field layout and compatibility
-  behavior.
+- [x] Document that version 1 omits `TraderId` and cannot provide stable
+  ownership through the current wire path.
+- [x] Remove `SessionId`-based order identity and cancel-on-disconnect rules
+  from `docs/protocol.md`.
+- [x] Document that `SessionId` is routing metadata and that the server trusts
+  `TraderId` without authenticating it.
+- [ ] Define wire layouts (message type, fields, sizes, offsets, and examples)
+  for `TraderId`, `CancelOrder`, `ModifyOrder`, `Cancelled`, `Modified`, and
+  `TradeReport`.
+- [ ] Check `Accepted` against the contract: current version 1 `Accepted` has
+  an empty payload and omits `OrderId`; update the versioned `Accepted` layout
+  to carry the engine-generated `OrderId`.
+- [ ] Update `docs/protocol.md` with the selected field layouts and
+  compatibility behavior after the version decision.
 - [ ] Create `docs/design.md` with the identity/version choice, reason, and
-  trade-off; repair the currently dangling design-document link.
-- [ ] Remove stale `(SessionId, ClientOrderId)` ownership and
-  cancel-on-disconnect claims.
-- [ ] Document that the server trusts `TraderId`; this is not authentication.
+  trade-off after the version decision.
 
 **Verification:**
 
@@ -797,11 +817,16 @@ Rebuild matching state by replaying the journal. Snapshots remain deferred.
 - [ ] Engine-generated `OrderId` allocation continues without reusing IDs.
 - [ ] Repeating a previously accepted client-order key after restart is
   rejected deterministically.
+- [ ] Detect and safely handle an incomplete last journal record during
+  recovery (truncate only the incomplete tail; fail with an error on mid-file
+  corruption).
 - [ ] Recovery claims process-crash durability only, not power-loss durability.
 
 **Verification:**
 
 - [ ] Add process-kill (`kill -9`) recovery and retry tests.
+- [ ] Add a recovery test with an incomplete last journal record and verify
+  prior complete records recover intact.
 - [ ] Verify live and recovered state and trade outputs match.
 - [ ] Run journal, matching-core, and full CTest suites.
 
@@ -856,14 +881,18 @@ Map engine outcomes to wire responses, route them to the originating
 **Acceptance criteria:**
 
 - [ ] Accepted and rejected requests return correlated responses.
-- [ ] Every trade report is delivered to both buyer and seller.
+- [ ] Every trade report is delivered to both connected buyer and seller.
+- [ ] For a disconnected trader, record the trade and skip live delivery;
+  document this limitation explicitly.
 - [ ] Reconnecting with a new `SessionId` does not change order ownership.
 - [ ] The client receives and handles the complete response frame.
 
 **Verification:**
 
-- [ ] Add end-to-end tests for accepted, rejected, malformed, reconnect, and
-  two-sided trade-report flows.
+- [ ] Add end-to-end tests for accepted, rejected, malformed, reconnect,
+  disconnected-trader trade recording, and two-sided trade-report flows.
+- [ ] Add a many-traders concurrent end-to-end test and run it under
+  ThreadSanitizer.
 - [ ] Run the full CTest suite.
 
 **Dependencies:** Task 22.
@@ -987,6 +1016,8 @@ Mark deferred work explicitly.
 
 - Which wire-versioning policy will carry `TraderId`: introduce a new protocol
   version or revise version 1 before it has external consumers?
+- What exact field order and representation will the journal use for `TraderId`
+  and optional `SessionId` routing metadata?
 - How will the configured symbol set map to `SymbolId` at server startup?
 - Should market-order behavior be included in Tier 1? The current wire contract
   is limit-order-only, and the existing `OrderType::market` has no defined

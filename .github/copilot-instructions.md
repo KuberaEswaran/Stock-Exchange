@@ -25,6 +25,10 @@ Flow: client -> TCP gateway -> sequencer -> journal -> matching engine -> respon
 - Gateway handles TCP framing and extracts complete length-prefixed frames.
   `backend/protocol` validates message syntax (length, type, version, enum ranges).
   Engine validates semantics (symbol, quantity, price, duplicate id, open order).
+- Current implementation gap: the tested version 1 AddOrder frame omits
+  `TraderId`, and the request path is not connected to `matching_core`. Do not
+  describe stable ownership through the wire as implemented until versioned
+  identity support and gateway association are complete.
 - Journal stores well-formed commands only. Malformed frames are never journaled.
 - Record each command's arrival time once in the journal. Matching never reads a clock; replay must produce the same trades.
 
@@ -75,9 +79,16 @@ Flow: client -> TCP gateway -> sequencer -> journal -> matching engine -> respon
 - Use `enum class`, `using` aliases for domain types, and `std::span`/`std::string_view` over raw pointers.
 - No raw `new`/`delete`. No exceptions in the matching hot path.
 - Do not optimize without a benchmark number.
+- One function, one job: keep coordinator functions short and split distinct steps into small single-purpose helpers.
+- Prefer plain, readable `if/else` logic over templates or premature abstractions when simpler.
+- Use plain, meaningful names without unexplained jargon (e.g., `executeTrade` over `executeFill`, `traded_quantity` over `fill_quantity`, `waiting_order` over `resting`).
+- In `.cpp` files, start every function with a `/* ... */` comment **inside** the opening `{` explaining what it does (not above the signature). Match comment length to function size: 1 line for short/single-line functions, 2 lines for multi-step functions.
+- Inside multi-step functions, add numbered `// 1. ...`, `// 2. ...` comments grouped by phase (e.g., `// Validation`).
+- In `.hpp` files, comment only what is non-obvious (invariants, rules, edge cases, or jargon); skip comments that just restate the name. Keep any variable/alias comment to 1 line.
 
 ## How to help
 - Explain first and give small code steps.
+- When planning or explaining code, state concretely what already exists, who calls it, which exact files/functions change, and the flow in plain English (avoid abstract plans).
 - Prioritize correctness before optimization.
 - Never claim something works unless a test or run shows it.
 

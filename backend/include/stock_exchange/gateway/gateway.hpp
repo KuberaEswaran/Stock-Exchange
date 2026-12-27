@@ -5,6 +5,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -13,10 +14,12 @@
 
 namespace stock_exchange::gateway {
 
+// Connection-scoped routing ID only (not order ownership).
 using SessionId = std::uint32_t;
 using Frame = std::vector<std::uint8_t>;
 using FrameHandler = std::function<void(SessionId, Frame)>;
 
+// Non-blocking epoll TCP ingress delivering complete length-prefixed frames.
 class Gateway {
 public:
     explicit Gateway(GatewayConfig config = {});
@@ -26,10 +29,9 @@ public:
     Gateway& operator=(const Gateway&) = delete;
 
     std::expected<void, GatewayError> start();
-    // Returns the listening port, including the OS-assigned port when configured
-    // as zero.
+    // Returns the OS-assigned port when configured as zero.
     std::expected<std::uint16_t, GatewayError> listeningPort() const;
-    // Returns false if no event was handled before the timeout.
+    // Returns false if no event was handled before timeout.
     std::expected<bool, GatewayError> processOneEvent(
         std::chrono::milliseconds timeout, const FrameHandler& frame_handler);
     void close() noexcept;
@@ -37,6 +39,11 @@ public:
 private:
     class ClientConnection;
 
+    std::optional<GatewayError> validateProcessRequest(
+        std::chrono::milliseconds timeout,
+        const FrameHandler& frame_handler) const;
+    std::expected<bool, GatewayError> dispatchEvent(
+        int event_fd, std::uint32_t events, const FrameHandler& frame_handler);
     std::expected<bool, GatewayError> acceptClient();
     std::expected<bool, GatewayError> handleClientEvent(
         int client_fd, std::uint32_t events, const FrameHandler& frame_handler);

@@ -5,9 +5,11 @@ The public matching-core C++ headers are located under
 under `backend/src/matching_core/`. Code should include public headers through
 paths such as `<stock_exchange/matching_core/order.hpp>`.
 
-> The initial AddOrder wire contract below is fixed for version 1. Gateway,
-> journal, and future message-family details remain draft.
-> Related: [design.md](design.md).
+> The tested version 1 AddOrder layout below is the current wire baseline. It
+> does not carry `TraderId`, so it is not yet the complete Tier 1 identity
+> contract. Gateway integration and journal details remain planned. Do not
+> change the version 1 bytes until the versioning decision is approved.
+> See [Task 16 in the implementation plan](../tasks/plan.md#task-16-decide-and-document-the-traderid-wire-version).
 
 ## 1. Wire protocol
 
@@ -41,6 +43,11 @@ to a `SymbolId`. Symbol existence is a business rule, not wire syntax. This
 avoids requiring the client to share the server's numeric symbol registry, at
 the cost of a ticker lookup downstream.
 
+Version 1 does not carry `TraderId`. The client currently keeps a configured
+`TraderId`, but does not send it on the wire. Stable order ownership therefore
+requires an approved versioned wire change and a backend connection to the
+matching engine. The server will trust `TraderId`; this is not authentication.
+
 ### Initial responses
 
 - **Accepted** has message type `2` and an empty payload. Its length is `10`
@@ -56,9 +63,11 @@ Rejected response codes are:
 - `2`: `UnknownSymbol`.
 - `3`: `InvalidPrice`.
 - `4`: `InvalidQuantity`.
-- `5`: `DuplicateOrder` for the same `(SessionId, ClientOrderId)`.
+- `5`: `DuplicateOrder` for the same `(TraderId, ClientOrderId)`.
 
 Codes `2`-`5` describe semantic order rejections, not wire syntax errors.
+Version 1 cannot determine this duplicate key from its frame because it omits
+`TraderId`. Do not substitute `SessionId` for trader identity.
 
 ### Byte examples
 
@@ -114,11 +123,17 @@ TCP is a byte stream. One `recv` may return half a message or several messages. 
 
 - Non-blocking sockets with `epoll`.
 - Per connection: read buffer, bounded write buffer.
-- Accept assigns a `SessionId` from a counter. One connection is one trader (login is out of scope).
-- Close produces a `SessionClosed` command (cancel-on-disconnect).
+- Accept assigns a `SessionId` from a counter. It identifies the connection for
+  response routing only; it is not order identity or ownership.
+- The client supplies a trusted, stable `TraderId`. Reconnecting with a new
+  `SessionId` must preserve the same trader ownership. This association is not
+  implemented in the current gateway path.
+- Required Tier 1 behavior, not yet implemented: closing a connection does not
+  cancel the trader's resting orders.
 - **Slow client policy:** if the write buffer passes its cap, disconnect that client. The engine never blocks on a slow reader.
 - Output events carry a target `SessionId` and are routed to that connection.
-- Gateway does no business validation. See the split in [design.md](design.md).
+- Gateway does no business validation. The versioned `TraderId` wire contract
+  and gateway-to-engine adapter remain planned.
 
 ## 3. Sequencer
 
@@ -128,20 +143,24 @@ TCP is a byte stream. One `recv` may return half a message or several messages. 
 
 ## 4. Journal
 
-Record layout:
+Planned record fields; the layout is not finalized or implemented:
 
 | Field | Size |
 |---|---|
 | length | u16 |
 | seq | u64 |
 | timestamp | u64 |
-| session | u32 |
+| trader_id | TBD |
+| session_id (optional) | TBD; routing metadata only |
 | client_msg_seq | u64 |
 | msg type | u8 |
 | payload | fixed per type |
 | crc32 | u32 |
 
-The file header holds a format version and the symbol table, so replay uses the same symbols as the live run.
+Each journaled order command must include `TraderId`. `SessionId`, if retained,
+is correlation or routing metadata only and must not determine ownership. The
+file header holds a format version and symbol table so replay uses the same
+symbols as the live run.
 
 ### Write path
 
@@ -151,20 +170,31 @@ The file header holds a format version and the symbol table, so replay uses the 
 
 ### Durability
 
-- Single append-only file, buffered writes, **no fsync per order**.
-- Optional group commit: fsync every N milliseconds.
-- Process crash: data is safe, since `write()` has reached the OS buffer. Power loss or OS crash: the last few records may be lost.
-- Per-order fsync cannot sustain 100k orders/sec. Real exchanges get durability from replication, which is out of scope. Document this trade-off in the README.
+- Planned design: single append-only file, buffered writes, **no fsync per
+  order**.
+- Optional future group commit: fsync every N milliseconds.
+- Planned acknowledgement path hands the complete journal record to the OS
+  with `write()` before responding.
+- This targets process-crash recovery after the write handoff. Power loss or OS
+  crash may still lose the last few records.
+- Measure `fsync` cost separately. Do not claim per-order `fsync` durability or
+  throughput without benchmark evidence.
+- Replication is out of Tier 1 scope.
 
 ### Replay
 
 - Read records in order and feed the engine with the stored `seq` and `timestamp`. The engine never reads a clock.
 - A half-written tail record fails the length or CRC check and is truncated. A CRC failure in the middle of the file is an ERROR.
-- After recovery, append a `SessionClosed` for every session that was open, since all connections died with the process.
+- Planned recovery restores remaining quantity, queue position, trader
+  ownership, and used `(TraderId, ClientOrderId)` keys.
+- Required recovery behavior, not yet implemented: do not synthesize order
+  cancellation for sessions that disappeared during restart. A reconnect uses
+  a new `SessionId` with the same `TraderId`.
 - Determinism check: hash of live trades equals hash of replayed trades.
 
 ## 5. Open questions
 
+- Which wire version will carry `TraderId`?
 - Exact journal record field order and padding.
 - Group-commit interval, if used.
 - Future message-family frame limits and write-buffer cap values.

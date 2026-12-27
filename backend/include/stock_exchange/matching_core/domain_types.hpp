@@ -9,6 +9,7 @@ using TraderId = std::uint64_t;
 using OrderId = std::uint64_t;
 using ClientOrderId = std::uint64_t;
 using ClientMessageSeq = std::uint64_t;
+// Integer ticks only; never use floating point for price.
 using PriceTicks = std::int64_t;
 using Quantity = std::uint64_t;
 using SeqNo = std::uint64_t;
