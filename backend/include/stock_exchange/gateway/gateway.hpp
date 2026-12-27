@@ -32,7 +32,7 @@ public:
     // Returns the OS-assigned port when configured as zero.
     std::expected<std::uint16_t, GatewayError> listeningPort() const;
     // Returns false if no event was handled before timeout.
-    std::expected<bool, GatewayError> processOneEvent(
+    std::expected<bool, GatewayError> processEvents(
         std::chrono::milliseconds timeout, const FrameHandler& frame_handler);
     void close() noexcept;
 
@@ -45,6 +45,7 @@ private:
     std::expected<bool, GatewayError> dispatchEvent(
         int event_fd, std::uint32_t events, const FrameHandler& frame_handler);
     std::expected<bool, GatewayError> acceptClient();
+    std::expected<void, GatewayError> addClientConnection(int client_fd);
     std::expected<bool, GatewayError> handleClientEvent(
         int client_fd, std::uint32_t events, const FrameHandler& frame_handler);
 

@@ -103,7 +103,7 @@ TEST(GatewayTest, StartWhenAlreadyListening_ReturnsError) {
     EXPECT_EQ(result.error().system_error, EALREADY);
 }
 
-TEST(GatewayTest, ProcessOneEventWhenClientConnects_AcceptsAndRetainsConnection) {
+TEST(GatewayTest, ProcessEventsWhenClientConnects_AcceptsAndRetainsConnection) {
     Gateway gateway{GatewayConfig{
         .bind_address = "127.0.0.1",
         .port = 0,
@@ -117,7 +117,7 @@ TEST(GatewayTest, ProcessOneEventWhenClientConnects_AcceptsAndRetainsConnection)
 
     ASSERT_EQ(connect_client(client.get(), *listening_port), 0);
 
-    const auto result = gateway.processOneEvent(
+    const auto result = gateway.processEvents(
         std::chrono::milliseconds{1000}, [](SessionId, Frame) {});
 
     ASSERT_TRUE(result.has_value());
@@ -131,21 +131,21 @@ TEST(GatewayTest, ProcessOneEventWhenClientConnects_AcceptsAndRetainsConnection)
     EXPECT_EQ(recv(client.get(), &received_byte, sizeof(received_byte), 0), 0);
 }
 
-TEST(GatewayTest, ProcessOneEventWithoutConnections_TimesOut) {
+TEST(GatewayTest, ProcessEventsWithoutConnections_TimesOut) {
     Gateway gateway{GatewayConfig{
         .bind_address = "127.0.0.1",
         .port = 0,
     }};
     ASSERT_TRUE(gateway.start().has_value());
 
-    const auto result = gateway.processOneEvent(
+    const auto result = gateway.processEvents(
         std::chrono::milliseconds{0}, [](SessionId, Frame) {});
 
     ASSERT_TRUE(result.has_value());
     EXPECT_FALSE(*result);
 }
 
-TEST(GatewayTest, ProcessOneEventWithFragmentedFrame_DispatchesAfterComplete) {
+TEST(GatewayTest, ProcessEventsWithFragmentedFrame_DispatchesAfterComplete) {
     Gateway gateway{GatewayConfig{
         .bind_address = "127.0.0.1",
         .port = 0,
@@ -164,28 +164,28 @@ TEST(GatewayTest, ProcessOneEventWithFragmentedFrame_DispatchesAfterComplete) {
         received_frames.emplace_back(session_id, std::move(frame));
     };
 
-    ASSERT_TRUE(gateway.processOneEvent(std::chrono::milliseconds{1000},
-                                        frame_handler)
+    ASSERT_TRUE(gateway.processEvents(std::chrono::milliseconds{1000},
+                                      frame_handler)
                     .value());
 
     const Frame frame{0x00, 0x04, 0xA1, 0xB2, 0xC3, 0xD4};
     ASSERT_EQ(send(client.get(), frame.data(), 1, 0), 1);
     const auto first_partial_read =
-        gateway.processOneEvent(std::chrono::milliseconds{1000}, frame_handler);
+        gateway.processEvents(std::chrono::milliseconds{1000}, frame_handler);
     ASSERT_TRUE(first_partial_read.has_value());
     EXPECT_TRUE(*first_partial_read);
     EXPECT_TRUE(received_frames.empty());
 
     ASSERT_EQ(send(client.get(), frame.data() + 1, 2, 0), 2);
     const auto second_partial_read =
-        gateway.processOneEvent(std::chrono::milliseconds{1000}, frame_handler);
+        gateway.processEvents(std::chrono::milliseconds{1000}, frame_handler);
     ASSERT_TRUE(second_partial_read.has_value());
     EXPECT_TRUE(*second_partial_read);
     EXPECT_TRUE(received_frames.empty());
 
     ASSERT_EQ(send(client.get(), frame.data() + 3, 3, 0), 3);
     const auto completed_read =
-        gateway.processOneEvent(std::chrono::milliseconds{1000}, frame_handler);
+        gateway.processEvents(std::chrono::milliseconds{1000}, frame_handler);
 
     ASSERT_TRUE(completed_read.has_value());
     EXPECT_TRUE(*completed_read);
@@ -194,7 +194,7 @@ TEST(GatewayTest, ProcessOneEventWithFragmentedFrame_DispatchesAfterComplete) {
     EXPECT_EQ(received_frames[0].second, frame);
 }
 
-TEST(GatewayTest, ProcessOneEventWithCoalescedFrames_DispatchesEachFrame) {
+TEST(GatewayTest, ProcessEventsWithCoalescedFrames_DispatchesEachFrame) {
     Gateway gateway{GatewayConfig{
         .bind_address = "127.0.0.1",
         .port = 0,
@@ -213,8 +213,8 @@ TEST(GatewayTest, ProcessOneEventWithCoalescedFrames_DispatchesEachFrame) {
         received_frames.emplace_back(session_id, std::move(frame));
     };
 
-    ASSERT_TRUE(gateway.processOneEvent(std::chrono::milliseconds{1000},
-                                        frame_handler)
+    ASSERT_TRUE(gateway.processEvents(std::chrono::milliseconds{1000},
+                                      frame_handler)
                     .value());
 
     const Frame coalesced_frames{
@@ -224,7 +224,7 @@ TEST(GatewayTest, ProcessOneEventWithCoalescedFrames_DispatchesEachFrame) {
               static_cast<ssize_t>(coalesced_frames.size()));
 
     const auto result =
-        gateway.processOneEvent(std::chrono::milliseconds{1000}, frame_handler);
+        gateway.processEvents(std::chrono::milliseconds{1000}, frame_handler);
 
     ASSERT_TRUE(result.has_value());
     EXPECT_TRUE(*result);
@@ -234,7 +234,7 @@ TEST(GatewayTest, ProcessOneEventWithCoalescedFrames_DispatchesEachFrame) {
     EXPECT_EQ(received_frames[1].second, (Frame{0x00, 0x01, 0xC3}));
 }
 
-TEST(GatewayTest, ProcessOneEventWhenClientDisconnects_ReleasesConnection) {
+TEST(GatewayTest, ProcessEventsWhenClientDisconnects_ReleasesConnection) {
     Gateway gateway{GatewayConfig{
         .bind_address = "127.0.0.1",
         .port = 0,
@@ -247,13 +247,13 @@ TEST(GatewayTest, ProcessOneEventWhenClientDisconnects_ReleasesConnection) {
     ASSERT_GE(client.get(), 0);
     ASSERT_EQ(connect_client(client.get(), *listening_port), 0);
 
-    const auto accepted = gateway.processOneEvent(
+    const auto accepted = gateway.processEvents(
         std::chrono::milliseconds{1000}, [](SessionId, Frame) {});
     ASSERT_TRUE(accepted.has_value());
     ASSERT_TRUE(*accepted);
 
     client.close();
-    const auto disconnected = gateway.processOneEvent(
+    const auto disconnected = gateway.processEvents(
         std::chrono::milliseconds{1000}, [](SessionId, Frame) {});
 
     ASSERT_TRUE(disconnected.has_value());

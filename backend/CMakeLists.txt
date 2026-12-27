@@ -9,7 +9,9 @@ target_include_directories(matching_core
 )
 
 add_library(gateway
+    src/gateway/frame_reader.cpp
     src/gateway/gateway.cpp
+    src/gateway/socket_utils.cpp
 )
 
 target_include_directories(gateway
