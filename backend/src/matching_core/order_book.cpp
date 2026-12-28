@@ -141,9 +141,22 @@ std::optional<RestingOrder> OrderBook::bestOrder(Side side) const {
     };
 }
 
-bool OrderBook::reduceRemainingQuantity(OrderId order_id,
-                                        Quantity traded_quantity) {
-    /* Subtracts a traded quantity from a waiting order's remaining quantity.
+std::optional<RestingOrder> OrderBook::findOrder(OrderId order_id) const {
+    /* Looks up a waiting order by ID and returns a value copy if present. */
+    const auto order_iterator = order_lookup.find(order_id);
+    if (order_iterator == order_lookup.end()) {
+        return std::nullopt;
+    }
+
+    const OrderNode& node = *order_iterator->second;
+    return RestingOrder{
+        .order = node.order,
+        .remaining_quantity = node.remaining_quantity,
+    };
+}
+
+bool OrderBook::applyFill(OrderId order_id, Quantity fill_quantity) {
+    /* Subtracts a filled quantity from a resting order's remaining quantity.
      * Removes the order if it reaches zero; otherwise keeps its queue position. */
 
     // 1. Find the active order in this book
@@ -152,19 +165,45 @@ bool OrderBook::reduceRemainingQuantity(OrderId order_id,
         return false;
     }
 
-    // 2. Reject zero trades and amounts larger than what remains
+    // 2. Reject zero fills and amounts larger than what remains
     OrderNode& order_node = *order_iterator->second;
-    if (traded_quantity == 0 ||
-        traded_quantity > order_node.remaining_quantity) {
+    if (fill_quantity == 0 || fill_quantity > order_node.remaining_quantity) {
         return false;
     }
 
-    // 3. Subtract the traded amount and remove the order if completely filled
-    order_node.remaining_quantity -= traded_quantity;
+    // 3. Subtract the filled amount and remove the order if completely filled
+    order_node.remaining_quantity -= fill_quantity;
     if (order_node.remaining_quantity == 0) {
         return removeOrder(order_id);
     }
 
+    return true;
+}
+
+bool OrderBook::amendOrderQuantity(OrderId order_id,
+                                   Quantity new_total_quantity,
+                                   Quantity new_remaining_quantity) {
+    /* Updates an order's total and remaining quantities in place without moving it.
+     * Rejects missing orders, zero values, or any attempt to increase quantities. */
+
+    // 1. Find the waiting order in this book
+    const auto order_iterator = order_lookup.find(order_id);
+    if (order_iterator == order_lookup.end()) {
+        return false;
+    }
+
+    // 2. Reject zero values, remaining above total, or increases
+    OrderNode& order_node = *order_iterator->second;
+    if (new_total_quantity == 0 || new_remaining_quantity == 0 ||
+        new_remaining_quantity > new_total_quantity ||
+        new_total_quantity > order_node.order.quantity ||
+        new_remaining_quantity > order_node.remaining_quantity) {
+        return false;
+    }
+
+    // 3. Update quantities in place so queue position stays unchanged
+    order_node.order.quantity = new_total_quantity;
+    order_node.remaining_quantity = new_remaining_quantity;
     return true;
 }
 

@@ -25,8 +25,13 @@ public:
     bool removeOrder(OrderId order_id);
     // Highest buy or lowest sell; empty if that side has no waiting orders.
     std::optional<RestingOrder> bestOrder(Side side) const;
+    std::optional<RestingOrder> findOrder(OrderId order_id) const;
     // Removes the order at zero; keeps queue position on partial fills.
-    bool reduceRemainingQuantity(OrderId order_id, Quantity traded_quantity);
+    bool applyFill(OrderId order_id, Quantity fill_quantity);
+    // Shrinks total and remaining quantities in place, keeping queue position.
+    bool amendOrderQuantity(OrderId order_id,
+                            Quantity new_total_quantity,
+                            Quantity new_remaining_quantity);
 
 private:
     struct OrderNode {

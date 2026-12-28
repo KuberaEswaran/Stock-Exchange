@@ -66,12 +66,114 @@ struct AddOrderResult {
     std::vector<TradeEvent> trades{};
 };
 
+enum class OrderStatus {
+    open,
+    filled,
+    cancelled,
+};
+
+// Kept after fill or cancel so total == filled + open + cancelled stays checkable.
+struct OrderRecord {
+    OrderId order_id{};
+    TraderId trader_id{};
+    ClientOrderId client_order_id{};
+    SymbolId symbol{};
+    Side side{};
+    PriceTicks price{};
+    Quantity total_quantity{};
+    Quantity filled_quantity{};
+    Quantity open_quantity{};
+    Quantity cancelled_quantity{};
+    OrderStatus status{OrderStatus::open};
+};
+
+struct CancelOrderCommand {
+    TraderId trader_id{};
+    OrderId order_id{};
+};
+
+enum class CancelOrderError {
+    order_not_found,
+    wrong_owner,
+    order_not_open,
+};
+
+struct CancelledEvent {
+    OrderId order_id{};
+    TraderId trader_id{};
+    ClientOrderId client_order_id{};
+    SymbolId symbol{};
+    Quantity cancelled_quantity{};
+    SeqNo sequence{};
+    Timestamp timestamp{};
+};
+
+struct CancelRejectedEvent {
+    TraderId trader_id{};
+    OrderId order_id{};
+    CancelOrderError reason{};
+    SeqNo sequence{};
+    Timestamp timestamp{};
+};
+
+struct CancelOrderResult {
+    std::variant<CancelledEvent, CancelRejectedEvent> outcome{};
+};
+
+// new_total_quantity is the full order size, not just remaining open quantity.
+struct ModifyOrderCommand {
+    TraderId trader_id{};
+    OrderId order_id{};
+    SymbolId symbol{};
+    Side side{};
+    PriceTicks new_price{};
+    Quantity new_total_quantity{};
+};
+
+enum class ModifyOrderError {
+    order_not_found,
+    wrong_owner,
+    order_not_open,
+    cannot_change_symbol,
+    cannot_change_side,
+    invalid_price,
+    invalid_quantity,
+    order_id_collision,
+};
+
+struct ModifiedEvent {
+    OrderId order_id{};
+    TraderId trader_id{};
+    ClientOrderId client_order_id{};
+    SymbolId symbol{};
+    PriceTicks new_price{};
+    Quantity new_total_quantity{};
+    Quantity open_quantity{};
+    SeqNo sequence{};
+    Timestamp timestamp{};
+};
+
+struct ModifyRejectedEvent {
+    TraderId trader_id{};
+    OrderId order_id{};
+    ModifyOrderError reason{};
+    SeqNo sequence{};
+    Timestamp timestamp{};
+};
+
+struct ModifyOrderResult {
+    std::variant<ModifiedEvent, ModifyRejectedEvent> outcome{};
+    std::vector<TradeEvent> trades{};
+};
+
 // Holds all engine state needed for deterministic processing.
 class MatchingState {
 public:
     bool addSymbol(SymbolId symbol);
     // Highest buy or lowest sell waiting order for a symbol.
     std::optional<RestingOrder> bestOrder(SymbolId symbol, Side side) const;
+    // Returns the order ledger record even after fill or cancel.
+    std::optional<OrderRecord> orderRecord(OrderId order_id) const;
 
 private:
     friend class MatchingEngine;
@@ -96,6 +198,7 @@ private:
     std::unordered_set<ClientOrderKey, ClientOrderKeyHash> used_client_order_ids_;
     std::unordered_map<SymbolId, OrderBook> order_books_;
     std::unordered_map<OrderId, ActiveOrderLocation> active_orders_;
+    std::unordered_map<OrderId, OrderRecord> order_records_;
     OrderId next_order_id_{1};
 };
 
@@ -108,14 +211,45 @@ public:
                                    SeqNo sequence,
                                    Timestamp timestamp);
 
-    // Removes an open order only if owned by trader_id.
-    static bool removeOrder(MatchingState& state,
-                            TraderId trader_id,
-                            OrderId order_id);
+    // Only the owning trader_id can cancel an open order; client order ID stays used.
+    static CancelOrderResult cancelOrder(MatchingState& state,
+                                         const CancelOrderCommand& command,
+                                         SeqNo sequence,
+                                         Timestamp timestamp);
+
+    // Reducing quantity at the same price keeps queue position; other changes lose it.
+    static ModifyOrderResult modifyOrder(MatchingState& state,
+                                         const ModifyOrderCommand& command,
+                                         SeqNo sequence,
+                                         Timestamp timestamp);
 
 private:
+    struct IncomingOrder {
+        SymbolId symbol{};
+        TraderId trader_id{};
+        OrderId order_id{};
+        Side side{};
+        PriceTicks price{};
+        Quantity quantity{};
+    };
+
+    enum class OpenOrderCheckError {
+        order_not_found,
+        wrong_owner,
+        order_not_open,
+    };
+
+    static std::optional<OpenOrderCheckError> checkOpenOrderAccess(
+        const MatchingState& state, TraderId trader_id, OrderId order_id);
+
     static std::optional<AddOrderError> validateAddOrder(
         const MatchingState& state, const AddOrderCommand& command);
+
+    static std::optional<CancelOrderError> validateCancelOrder(
+        const MatchingState& state, const CancelOrderCommand& command);
+
+    static std::optional<ModifyOrderError> validateModifyOrder(
+        const MatchingState& state, const ModifyOrderCommand& command);
 
     static OrderId allocateOrderId(MatchingState& state);
 
@@ -123,8 +257,7 @@ private:
         MatchingState& state,
         OrderBook& order_book,
         const RestingOrder& waiting_order,
-        const AddOrderCommand& command,
-        OrderId incoming_order_id,
+        const IncomingOrder& incoming_order,
         Quantity traded_quantity,
         SeqNo sequence,
         Timestamp timestamp);
@@ -132,8 +265,7 @@ private:
     static Quantity matchAgainstBook(
         MatchingState& state,
         OrderBook& order_book,
-        const AddOrderCommand& command,
-        OrderId incoming_order_id,
+        const IncomingOrder& incoming_order,
         SeqNo sequence,
         Timestamp timestamp,
         std::vector<TradeEvent>& trades);
@@ -141,15 +273,31 @@ private:
     static bool restRemainingOrder(
         MatchingState& state,
         OrderBook& order_book,
-        const AddOrderCommand& command,
-        OrderId order_id,
-        Quantity remaining_quantity,
-        SeqNo sequence);
+        const Order& order,
+        Quantity remaining_quantity);
 
     static AcceptedEvent recordAcceptedOrder(
         MatchingState& state,
         const AddOrderCommand& command,
         OrderId order_id,
+        Quantity remaining_quantity,
+        SeqNo sequence,
+        Timestamp timestamp);
+
+    static ModifyOrderResult modifyOrderInPlace(
+        OrderBook& order_book,
+        OrderRecord& record,
+        const ModifyOrderCommand& command,
+        Quantity new_open_quantity,
+        SeqNo sequence,
+        Timestamp timestamp);
+
+    static ModifyOrderResult modifyOrderWithRequeue(
+        MatchingState& state,
+        OrderBook& order_book,
+        OrderRecord& record,
+        const ModifyOrderCommand& command,
+        Quantity new_open_quantity,
         SeqNo sequence,
         Timestamp timestamp);
 };
