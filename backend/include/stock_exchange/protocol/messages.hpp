@@ -14,9 +14,9 @@ enum class WireSide : std::uint8_t {
     sell = 1,
 };
 
-// Version 1 omits TraderId.
 struct WireAddOrderRequest {
     std::uint64_t client_msg_seq{};
+    std::uint64_t trader_id{};
     WireSide side{};
     std::array<std::uint8_t, 4> ticker{};
     std::int64_t price_ticks{};
@@ -30,10 +30,20 @@ enum class RejectionReason : std::uint8_t {
     invalid_price = 3,
     invalid_quantity = 4,
     duplicate_order = 5,
+    unsupported_order_type = 6,
+    order_not_found = 7,
+    wrong_owner = 8,
+    order_not_open = 9,
+    cannot_change_symbol = 10,
+    cannot_change_side = 11,
+    order_id_exhausted = 12,
+    order_id_collision = 13,
+    journal_write_failed = 14,
 };
 
 struct AcceptedResponse {
     std::uint64_t ref_msg_seq{};
+    std::uint64_t order_id{};
 };
 
 struct RejectedResponse {

@@ -38,9 +38,18 @@ Frame makeResponseHeader(std::uint8_t message_type,
 }  // namespace
 
 Frame encodeAccepted(const AcceptedResponse& response) {
-    /* Encodes a complete 12-byte version 1 Accepted response frame. */
-    return makeResponseHeader(accepted_message_type, response.ref_msg_seq,
-                              message_header_size);
+    /* Encodes a complete 20-byte revised v1 Accepted response frame. */
+
+    // 1. Write the frame prefix and message header for an eight-byte OrderId
+    constexpr std::uint16_t accepted_body_length =
+        message_header_size + sizeof(response.order_id);
+    Frame frame = makeResponseHeader(accepted_message_type,
+                                     response.ref_msg_seq,
+                                     accepted_body_length);
+
+    // 2. Append the engine-generated OrderId in big-endian order
+    appendBigEndian(frame, response.order_id, sizeof(response.order_id));
+    return frame;
 }
 
 Frame encodeRejected(const RejectedResponse& response) {

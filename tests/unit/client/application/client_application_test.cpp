@@ -121,12 +121,13 @@ TEST(ClientApplicationTest, Run_WithAvailableServer_SendsEncodedOrder) {
     std::ostringstream output;
     OrderInputReader input_reader{input, output};
     const BinaryFrameEncoder frame_encoder;
-    ClientOrderPipeline order_pipeline{input_reader, frame_encoder};
-    TcpClient tcp_client{TcpClientConfig{
+    const TcpClientConfig client_config{
         .host = "127.0.0.1",
         .port = server.port(),
         .timeout = std::chrono::seconds{1},
-    }};
+    };
+    ClientOrderPipeline order_pipeline{input_reader, frame_encoder};
+    TcpClient tcp_client{client_config};
     ClientApplication application{order_pipeline, tcp_client};
 
     const auto result = application.run();
@@ -134,7 +135,9 @@ TEST(ClientApplicationTest, Run_WithAvailableServer_SendsEncodedOrder) {
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(server.receive_frame(),
               (BinaryFrame{
-                  0, 39, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                  0, 47, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                  0, 0, 0, 0, 0, 0, 0, 1,
+                  0,
                   0x41, 0x41, 0x50, 0x4C,
                   0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 10,
                   0, 0, 0, 0, 0, 0, 0, 42,

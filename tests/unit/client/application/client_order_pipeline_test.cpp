@@ -19,9 +19,10 @@ TEST(ClientOrderPipelineTest, RunReadsOrderAndReturnsEncodedFrame) {
     const BinaryFrame frame = pipeline.run();
 
     const BinaryFrame expected{
-        0, 39,
+        0, 47,
         1, 1,
         0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 1,
         0,
         0x41, 0x41, 0x50, 0x4C,
         0, 0, 0, 0, 0, 0, 0, 100,

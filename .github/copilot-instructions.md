@@ -25,10 +25,11 @@ Flow: client -> TCP gateway -> sequencer -> journal -> matching engine -> respon
 - Gateway handles TCP framing and extracts complete length-prefixed frames.
   `backend/protocol` validates message syntax (length, type, version, enum ranges).
   Engine validates semantics (symbol, quantity, price, duplicate id, open order).
-- Current implementation gap: the tested version 1 AddOrder frame omits
-  `TraderId`, and the request path is not connected to `matching_core`. Do not
-  describe stable ownership through the wire as implemented until versioned
-  identity support and gateway association are complete.
+- Current implementation gap: revised v1 `AddOrder` carries `TraderId`, but
+  `CancelOrder`/`ModifyOrder`/`Cancelled`/`Modified`/`TradeReport` codecs and
+  the gateway-to-`matching_core` request path are not connected yet. Do not
+  describe end-to-end ownership through the gateway as implemented until
+  wiring and recovery are complete.
 - Journal stores well-formed commands only. Malformed frames are never journaled.
 - Record each command's arrival time once in the journal. Matching never reads a clock; replay must produce the same trades.
 

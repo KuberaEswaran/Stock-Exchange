@@ -9,6 +9,7 @@
 namespace stock_exchange::client {
 
 struct OrderRequest {
+    matching_core::TraderId trader_id{};
     matching_core::Side side{};
     std::string ticker;
     matching_core::PriceTicks price{};

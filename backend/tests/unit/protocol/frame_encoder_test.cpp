@@ -9,19 +9,25 @@ namespace stock_exchange::protocol {
 namespace {
 
 TEST(FrameEncoderTest, EncodeAcceptedMatchesGoldenVector) {
-    const Frame frame = encodeAccepted(AcceptedResponse{.ref_msg_seq = 0});
+    const Frame frame = encodeAccepted(AcceptedResponse{
+        .ref_msg_seq = 0,
+        .order_id = 1,
+    });
 
     const Frame expected{
-        0x00, 0x0A, 0x02, 0x01,
+        0x00, 0x12, 0x02, 0x01,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
     };
     EXPECT_EQ(frame, expected);
 }
 
-TEST(FrameEncoderTest, EncodeAcceptedWritesSequenceBigEndian) {
-    const Frame frame = encodeAccepted(
-        AcceptedResponse{.ref_msg_seq = 0x0807060504030201});
-    ASSERT_EQ(frame.size(), 12);
+TEST(FrameEncoderTest, EncodeAcceptedWritesSequenceAndOrderIdBigEndian) {
+    const Frame frame = encodeAccepted(AcceptedResponse{
+        .ref_msg_seq = 0x0807060504030201,
+        .order_id = 0x1112131415161718,
+    });
+    ASSERT_EQ(frame.size(), 20);
 
     const std::array<std::uint8_t, 8> expected_sequence{
         8, 7, 6, 5, 4, 3, 2, 1,
@@ -30,7 +36,15 @@ TEST(FrameEncoderTest, EncodeAcceptedWritesSequenceBigEndian) {
         frame[4], frame[5], frame[6], frame[7],
         frame[8], frame[9], frame[10], frame[11],
     };
+    const std::array<std::uint8_t, 8> expected_order_id{
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+    };
+    const std::array<std::uint8_t, 8> actual_order_id{
+        frame[12], frame[13], frame[14], frame[15],
+        frame[16], frame[17], frame[18], frame[19],
+    };
     EXPECT_EQ(actual_sequence, expected_sequence);
+    EXPECT_EQ(actual_order_id, expected_order_id);
 }
 
 TEST(FrameEncoderTest, EncodeRejectedMatchesGoldenVector) {
@@ -48,12 +62,21 @@ TEST(FrameEncoderTest, EncodeRejectedMatchesGoldenVector) {
 }
 
 TEST(FrameEncoderTest, EncodeRejectedWritesEachRejectionReason) {
-    const std::array<RejectionReason, 5> reasons{
+    const std::array<RejectionReason, 14> reasons{
         RejectionReason::malformed_request,
         RejectionReason::unknown_symbol,
         RejectionReason::invalid_price,
         RejectionReason::invalid_quantity,
         RejectionReason::duplicate_order,
+        RejectionReason::unsupported_order_type,
+        RejectionReason::order_not_found,
+        RejectionReason::wrong_owner,
+        RejectionReason::order_not_open,
+        RejectionReason::cannot_change_symbol,
+        RejectionReason::cannot_change_side,
+        RejectionReason::order_id_exhausted,
+        RejectionReason::order_id_collision,
+        RejectionReason::journal_write_failed,
     };
 
     for (std::size_t index = 0; index < reasons.size(); ++index) {

@@ -20,23 +20,25 @@
 - [x] Matching state reserves `(TraderId, ClientOrderId)` in memory and
   generates engine `OrderId` values.
 - [x] Matching-engine removal checks that the caller owns the active order.
-- [x] Client config stores a `TraderId`; it is not on the wire yet.
-- [x] Protocol documentation states that `SessionId` is routing-only and that
-  version 1 does not carry the `TraderId` required for stable ownership.
+- [x] Client config stores a `TraderId` and sends it on revised v1 `AddOrder`.
+- [x] Protocol documentation states that `SessionId` is routing-only and
+  separates implemented revised v1 codecs (`AddOrder`, `Accepted`, `Rejected`)
+  from planned cancel/modify/trade codecs.
 
-These foundations do not implement matching, persistent identity, replay, or
-the end-to-end request path.
+These foundations do not implement persistent identity, replay, or the
+end-to-end request path.
 
 ## Remaining backend work
 
 - [x] Task 12: Complete order-book behavior and tests.
 - [x] Task 13: Implement AddOrder matching and semantic rejections.
-- [ ] Task 14: Implement cancel, modify, and quantity reconciliation.
-- [ ] Task 15: Add a fixed-seed reference matcher and differential tests.
-- [ ] Task 16: Decide and document the versioned TraderId wire contract; the
-  current version 1 identity gap and stale ownership rules are documented.
-- [ ] Task 17: Encode configured TraderId on the client.
-- [ ] Task 18: Decode TraderId in the backend wire request.
+- [x] Task 14: Implement cancel, modify, and quantity reconciliation.
+- [x] Task 15: Add a fixed-seed reference matcher and differential tests.
+- [x] Task 16: Decide and document the versioned TraderId wire contract
+  (revised v1 approved in `docs/protocol.md` and `docs/design.md`).
+- [x] Task 17: Encode configured TraderId on the client.
+- [x] Task 18: Decode TraderId in the backend wire request and update
+  `Accepted`/`Rejected` codecs.
 - [ ] Task 19: Add the sequencer; capture arrival time once.
 - [ ] Task 20: Add the command journal and deterministic replay.
 - [ ] Task 21: Implement process-crash recovery and retry verification.
@@ -47,7 +49,7 @@ the end-to-end request path.
 
 ## Checkpoint: Matching correctness
 
-- [ ] Order-book, matching, reject, modify/cancel, reference matcher, and
+- [x] Order-book, matching, reject, modify/cancel, reference matcher, and
   quantity-reconciliation tests pass.
 
 ## Checkpoint: Persistence and recovery

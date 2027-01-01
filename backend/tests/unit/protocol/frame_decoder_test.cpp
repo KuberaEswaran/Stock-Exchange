@@ -10,9 +10,10 @@
 namespace stock_exchange::protocol {
 namespace {
 
-constexpr std::array<std::uint8_t, 41> add_order_frame{
-    0x00, 0x27, 0x01, 0x01,
+constexpr std::array<std::uint8_t, 49> add_order_frame{
+    0x00, 0x2F, 0x01, 0x01,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
     0x00, 0x41, 0x41, 0x50, 0x4C,
     0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01,
     0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
@@ -37,6 +38,7 @@ TEST(FrameDecoderTest, DecodeValidAddOrderFrameReturnsRequestFields) {
 
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->client_msg_seq, 0);
+    EXPECT_EQ(result->trader_id, 1);
     EXPECT_EQ(result->side, WireSide::buy);
     EXPECT_EQ(result->ticker, (std::array<std::uint8_t, 4>{'A', 'A', 'P', 'L'}));
     EXPECT_EQ(result->price_ticks, 0x0807060504030201);
@@ -44,12 +46,27 @@ TEST(FrameDecoderTest, DecodeValidAddOrderFrameReturnsRequestFields) {
     EXPECT_EQ(result->client_order_id, 0x2122232425262728);
 }
 
+TEST(FrameDecoderTest, DecodeMultipleTraderIdsPreservesIdentity) {
+    auto frame = add_order_frame;
+    const std::array<std::uint8_t, 8> trader_bytes{
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+    };
+    for (std::size_t index = 0; index < trader_bytes.size(); ++index) {
+        frame[12 + index] = trader_bytes[index];
+    }
+
+    const auto result = decodeAddOrder(frame);
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->trader_id, 0x0102030405060708);
+}
+
 TEST(FrameDecoderTest, DecodeNegativePriceAndZeroQuantityAsWireValues) {
     auto frame = add_order_frame;
-    for (std::size_t index = 17; index < 25; ++index) {
+    for (std::size_t index = 25; index < 33; ++index) {
         frame[index] = 0xFF;
     }
-    for (std::size_t index = 25; index < 33; ++index) {
+    for (std::size_t index = 33; index < 41; ++index) {
         frame[index] = 0;
     }
 
@@ -61,7 +78,7 @@ TEST(FrameDecoderTest, DecodeNegativePriceAndZeroQuantityAsWireValues) {
 }
 
 TEST(FrameDecoderTest, DecodeUnrecoverableBodyLengthsOmitsSequence) {
-    for (const std::uint16_t body_length : {0, 9, 40}) {
+    for (const std::uint16_t body_length : {0, 9, 48}) {
         const Frame frame = make_frame_with_body_length(body_length);
 
         const auto result = decodeAddOrder(frame);
@@ -73,7 +90,7 @@ TEST(FrameDecoderTest, DecodeUnrecoverableBodyLengthsOmitsSequence) {
 }
 
 TEST(FrameDecoderTest, DecodeAddOrderWithUnexpectedBodyLengthPreservesSequence) {
-    const Frame frame = make_frame_with_body_length(38);
+    const Frame frame = make_frame_with_body_length(39);
 
     const auto result = decodeAddOrder(frame);
 
@@ -118,7 +135,7 @@ TEST(FrameDecoderTest, DecodeUnsupportedVersionPreservesSequence) {
 
 TEST(FrameDecoderTest, DecodeInvalidSidePreservesSequence) {
     auto frame = add_order_frame;
-    frame[12] = 2;
+    frame[20] = 2;
 
     const auto result = decodeAddOrder(frame);
 
@@ -129,7 +146,7 @@ TEST(FrameDecoderTest, DecodeInvalidSidePreservesSequence) {
 
 TEST(FrameDecoderTest, DecodeLowercaseTickerPreservesSequence) {
     auto frame = add_order_frame;
-    frame[13] = 'a';
+    frame[21] = 'a';
 
     const auto result = decodeAddOrder(frame);
 
@@ -140,7 +157,7 @@ TEST(FrameDecoderTest, DecodeLowercaseTickerPreservesSequence) {
 
 TEST(FrameDecoderTest, DecodeTickerWithInvalidCharacterPreservesSequence) {
     auto frame = add_order_frame;
-    frame[13] = '$';
+    frame[21] = '$';
 
     const auto result = decodeAddOrder(frame);
 
@@ -151,8 +168,8 @@ TEST(FrameDecoderTest, DecodeTickerWithInvalidCharacterPreservesSequence) {
 
 TEST(FrameDecoderTest, DecodeTickerWithNonTrailingPaddingPreservesSequence) {
     auto frame = add_order_frame;
-    frame[13] = 0;
-    frame[14] = 'A';
+    frame[21] = 0;
+    frame[22] = 'A';
 
     const auto result = decodeAddOrder(frame);
 

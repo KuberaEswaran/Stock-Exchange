@@ -15,6 +15,7 @@ public:
 private:
     OrderInputReader& input_reader;
     const BinaryFrameEncoder& frame_encoder;
+    matching_core::TraderId trader_id{1};
 };
 
 }  // namespace stock_exchange::client

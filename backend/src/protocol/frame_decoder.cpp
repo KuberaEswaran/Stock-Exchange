@@ -11,14 +11,15 @@ namespace {
 
 constexpr std::size_t frame_header_size = 2;
 constexpr std::size_t message_header_size = 10;
-constexpr std::size_t add_order_payload_size = 29;
+constexpr std::size_t add_order_payload_size = 37;
 constexpr std::size_t add_order_body_size =
     message_header_size + add_order_payload_size;
 
 constexpr std::size_t message_type_offset = frame_header_size;
 constexpr std::size_t protocol_version_offset = message_type_offset + 1;
 constexpr std::size_t client_msg_seq_offset = protocol_version_offset + 1;
-constexpr std::size_t side_offset = frame_header_size + message_header_size;
+constexpr std::size_t trader_id_offset = frame_header_size + message_header_size;
+constexpr std::size_t side_offset = trader_id_offset + sizeof(std::uint64_t);
 constexpr std::size_t ticker_offset = side_offset + 1;
 constexpr std::size_t price_offset = ticker_offset + 4;
 constexpr std::size_t quantity_offset = price_offset + sizeof(std::int64_t);
@@ -217,6 +218,8 @@ std::expected<WireAddOrderRequest, DecodeError> decodeAddOrder(
     }
 
     // 2. Decode numeric payload fields from big-endian bytes
+    const auto trader_id = readBigEndianU64(
+        frame.subspan(trader_id_offset, sizeof(std::uint64_t)));
     const auto price_bits = readBigEndianU64(
         frame.subspan(price_offset, sizeof(std::int64_t)));
     const auto quantity = readBigEndianU64(
@@ -227,6 +230,7 @@ std::expected<WireAddOrderRequest, DecodeError> decodeAddOrder(
     // 3. Assemble and return the decoded request
     return WireAddOrderRequest{
         .client_msg_seq = validated_frame->client_msg_seq,
+        .trader_id = trader_id,
         .side = validated_frame->side,
         .ticker = validated_frame->ticker,
         .price_ticks = std::bit_cast<std::int64_t>(price_bits),
