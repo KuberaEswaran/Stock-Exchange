@@ -53,6 +53,24 @@ target_link_libraries(matching_engine_test
 
 gtest_discover_tests(matching_engine_test)
 
+add_executable(differential_matching_test
+    tests/reference/reference_matcher.cpp
+    tests/unit/matching_core/differential_matching_test.cpp
+)
+
+target_include_directories(differential_matching_test
+    PRIVATE
+        tests
+)
+
+target_link_libraries(differential_matching_test
+    PRIVATE
+        matching_core
+        GTest::gtest_main
+)
+
+gtest_discover_tests(differential_matching_test)
+
 add_executable(gateway_config_test
     tests/unit/gateway/gateway_config_test.cpp
 )
