@@ -42,8 +42,8 @@ end-to-end request path.
 - [x] Task 19: Add the sequencer; capture arrival time once.
 - [x] Task 20: Add the command journal and deterministic replay.
 - [x] Task 21: Implement process-crash recovery and retry verification.
-- [ ] Task 22: Map decoded requests into the backend pipeline.
-- [ ] Task 23: Complete response routing and end-to-end behavior.
+- [x] Task 22: Map decoded requests into the backend pipeline.
+- [x] Task 23: Complete response routing and end-to-end behavior.
 - [ ] Task 24: Add load tests and report benchmark results.
 - [ ] Task 25: Update the README with verified behavior.
 
@@ -59,7 +59,7 @@ end-to-end request path.
 
 ## Checkpoint: End-to-end and performance
 
-- [ ] Gateway routes requests and responses using TraderId for ownership and
+- [x] Gateway routes requests and responses using TraderId for ownership and
   SessionId for response routing only.
 - [ ] Full tests pass and benchmark results include hardware, workload, build
   type, and durability mode.

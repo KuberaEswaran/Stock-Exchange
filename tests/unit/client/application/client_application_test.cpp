@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <sstream>
+#include <thread>
 
 #include <stock_exchange/client/application/client_application.hpp>
 #include <stock_exchange/client/cli/order_input_reader.hpp>
@@ -81,7 +82,7 @@ public:
     bool is_ready() const { return listener != invalid_test_socket; }
     std::uint16_t port() const { return port_number; }
 
-    BinaryFrame receive_frame() {
+    BinaryFrame receive_frame_and_reply(const BinaryFrame& reply) {
         const TestSocket client = ::accept(listener, nullptr, nullptr);
         if (client == invalid_test_socket) {
             return {};
@@ -104,6 +105,9 @@ public:
             return {};
         }
 
+        if (!reply.empty()) {
+            ::send(client, reply.data(), reply.size(), MSG_NOSIGNAL);
+        }
         close_test_socket(client);
         return frame;
     }
@@ -130,10 +134,22 @@ TEST(ClientApplicationTest, Run_WithAvailableServer_SendsEncodedOrder) {
     TcpClient tcp_client{client_config};
     ClientApplication application{order_pipeline, tcp_client};
 
+    const BinaryFrame expected_reply{
+        0x00, 0x12, 0x02, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    };
+    BinaryFrame received_request;
+    std::thread server_thread([&server, &expected_reply, &received_request]() {
+        received_request = server.receive_frame_and_reply(expected_reply);
+    });
+
     const auto result = application.run();
+    server_thread.join();
 
     ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(server.receive_frame(),
+    EXPECT_EQ(*result, expected_reply);
+    EXPECT_EQ(received_request,
               (BinaryFrame{
                   0, 47, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                   0, 0, 0, 0, 0, 0, 0, 1,

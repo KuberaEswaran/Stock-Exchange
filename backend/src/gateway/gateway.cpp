@@ -15,17 +15,25 @@
 #include <stock_exchange/gateway/socket_utils.hpp>
 
 namespace stock_exchange::gateway {
+namespace {
+
+constexpr std::uint32_t read_events = EPOLLIN | EPOLLRDHUP;
+constexpr std::uint32_t read_write_events = EPOLLIN | EPOLLOUT | EPOLLRDHUP;
+
+}  // namespace
 
 class Gateway::ClientConnection {
 public:
     ClientConnection(OwnedSocket socket, SessionId session_id)
         : socket_(std::move(socket)), session_id_(session_id) {
-        /* Stores the socket, routing SessionId, and read buffer for one client. */
+        /* Stores the socket, routing SessionId, and read/write buffers for one client. */
     }
 
     OwnedSocket socket_;
     SessionId session_id_;
     std::vector<std::uint8_t> read_buffer_;
+    std::vector<std::uint8_t> write_buffer_;
+    bool watching_write_{false};
 };
 
 Gateway::Gateway(GatewayConfig config) : config_(std::move(config)) {
@@ -76,15 +84,11 @@ std::expected<void, GatewayError> Gateway::start() {
 }
 
 std::expected<std::uint16_t, GatewayError> Gateway::listeningPort() const {
-    /* Queries the OS for the TCP port bound to the active listening socket.
-     * Returns the port in host byte order. */
-
-    // 1. Ensure the listener socket is active
+    /* Queries the OS for the TCP port bound to the active listening socket. */
     if (listening_socket_ == invalid_socket) {
         return std::unexpected(makeSocketError("getsockname", ENOTCONN));
     }
 
-    // 2. Read the bound socket address from the kernel
     sockaddr_storage socket_address{};
     socklen_t socket_address_length = sizeof(socket_address);
     if (getsockname(listening_socket_,
@@ -92,10 +96,15 @@ std::expected<std::uint16_t, GatewayError> Gateway::listeningPort() const {
                     &socket_address_length) != 0) {
         return std::unexpected(makeSocketError("getsockname", errno));
     }
-
-    // 3. Extract the host-order port for IPv4 or IPv6
     return extractPortFromAddress(socket_address);
 }
+
+void Gateway::setDisconnectHandler(DisconnectHandler disconnect_handler) {
+    /* Registers a callback fired whenever a client session is closed or dropped. */
+    disconnect_handler_ = std::move(disconnect_handler);
+}
+
+// --- Inbound flow ---
 
 std::optional<GatewayError> Gateway::validateProcessRequest(
     std::chrono::milliseconds timeout,
@@ -117,7 +126,7 @@ std::optional<GatewayError> Gateway::validateProcessRequest(
 
 std::expected<bool, GatewayError> Gateway::dispatchEvent(
     int event_fd, std::uint32_t events, const FrameHandler& frame_handler) {
-    /* Routes one ready epoll event to either client accept or socket reading. */
+    /* Routes one ready epoll event to either client accept or socket I/O. */
     if (event_fd == listening_socket_) {
         return acceptClient();
     }
@@ -144,10 +153,13 @@ std::expected<bool, GatewayError> Gateway::processEvents(
         return false;
     }
     if (event_count == -1) {
+        if (errno == EINTR) {
+            return false;
+        }
         return std::unexpected(makeSocketError("epoll_wait", errno));
     }
 
-    // 3. Dispatch each ready accept or client read event
+    // 3. Dispatch each ready accept or client read/write event
     bool handled_event = false;
     for (int event_index = 0; event_index < event_count; ++event_index) {
         const auto result =
@@ -160,44 +172,50 @@ std::expected<bool, GatewayError> Gateway::processEvents(
             handled_event = true;
         }
     }
-
     return handled_event;
 }
 
 std::expected<void, GatewayError> Gateway::addClientConnection(int client_fd) {
-    /* Wraps an accepted socket with a new SessionId and registers it with epoll.
-     * Closes the socket automatically if session IDs overflow or registration fails. */
-
-    // 1. Take ownership and ensure session IDs have not wrapped
+    /* Wraps an accepted socket with a new SessionId and registers it with epoll. */
     OwnedSocket accepted_socket{client_fd};
     if (next_session_id_ == 0) {
         return std::unexpected(makeSocketError("accept", EOVERFLOW));
     }
-
-    // 2. Register the client socket with epoll for reads and peer shutdown
-    if (const auto result = registerSocketWithEpoll(
-            epoll_descriptor_, client_fd, EPOLLIN | EPOLLRDHUP);
+    if (const auto result =
+            registerSocketWithEpoll(epoll_descriptor_, client_fd, read_events);
         !result.has_value()) {
         return std::unexpected(result.error());
     }
 
-    // 3. Store the connection and advance the routing SessionId counter
+    const SessionId session_id = next_session_id_;
     auto connection = std::make_unique<ClientConnection>(
-        std::move(accepted_socket), next_session_id_);
+        std::move(accepted_socket), session_id);
     const bool inserted =
         client_connections_.emplace(client_fd, std::move(connection)).second;
     if (!inserted) {
         return std::unexpected(makeSocketError("epoll_ctl", EEXIST));
     }
+    session_to_fd_.emplace(session_id, client_fd);
     ++next_session_id_;
     return {};
 }
 
-std::expected<bool, GatewayError> Gateway::acceptClient() {
-    /* Accepts one incoming TCP client and adds it to active connections.
-     * Returns false if the readiness event went stale and no client waited. */
+void Gateway::removeClientConnection(int client_fd) {
+    /* Drops a client connection from both maps and notifies disconnect_handler_. */
+    const auto it = client_connections_.find(client_fd);
+    if (it == client_connections_.end()) {
+        return;
+    }
+    const SessionId session_id = it->second->session_id_;
+    session_to_fd_.erase(session_id);
+    client_connections_.erase(it);
+    if (disconnect_handler_) {
+        disconnect_handler_(session_id);
+    }
+}
 
-    // 1. Accept one non-blocking client socket
+std::expected<bool, GatewayError> Gateway::acceptClient() {
+    /* Accepts one incoming TCP client and adds it to active connections. */
     const auto client_result = acceptNonBlockingSocket(listening_socket_);
     if (!client_result.has_value()) {
         return std::unexpected(client_result.error());
@@ -205,8 +223,6 @@ std::expected<bool, GatewayError> Gateway::acceptClient() {
     if (client_result.value() == invalid_socket) {
         return false;
     }
-
-    // 2. Track the accepted client under a new SessionId
     if (const auto added = addClientConnection(client_result.value());
         !added.has_value()) {
         return std::unexpected(added.error());
@@ -214,54 +230,170 @@ std::expected<bool, GatewayError> Gateway::acceptClient() {
     return true;
 }
 
-std::expected<bool, GatewayError> Gateway::handleClientEvent(
-    int client_fd, std::uint32_t events, const FrameHandler& frame_handler) {
-    /* Drains all readable bytes from one client and delivers complete frames.
-     * Removes the connection when the peer closes or a socket error occurs. */
-
-    // 1. Find the active connection record for this descriptor
-    const auto connection_entry = client_connections_.find(client_fd);
-    if (connection_entry == client_connections_.end()) {
+bool Gateway::deliverBufferedFrames(int client_fd,
+                                    SessionId session_id,
+                                    const FrameHandler& frame_handler) {
+    /* Extracts complete frames safely even if frame_handler closes this session.
+     * Returns false if the connection was closed while handling a frame. */
+    const auto it = client_connections_.find(client_fd);
+    if (it == client_connections_.end()) {
         return false;
     }
 
-    // 2. Keep reading until the socket would block, closes, or fails
-    auto& connection = *connection_entry->second;
+    // Collect complete frames before invoking callbacks so erasing this connection is safe.
+    std::vector<Frame> ready_frames;
+    dispatchCompleteFrames(it->second->read_buffer_, session_id,
+                           [&ready_frames](SessionId, Frame frame) {
+                               ready_frames.push_back(std::move(frame));
+                           });
+
+    for (Frame& frame : ready_frames) {
+        frame_handler(session_id, std::move(frame));
+        if (!client_connections_.contains(client_fd)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::expected<bool, GatewayError> Gateway::handleClientEvent(
+    int client_fd, std::uint32_t events, const FrameHandler& frame_handler) {
+    /* Drains pending writes and incoming bytes for one client connection.
+     * Removes the connection on peer close, slow-client overflow, or socket error. */
+
+    // 1. Drain any buffered outbound bytes first when socket is writable
+    if ((events & EPOLLOUT) != 0) {
+        const auto it = client_connections_.find(client_fd);
+        if (it == client_connections_.end()) {
+            return false;
+        }
+        if (!flushWriteBuffer(client_fd, *it->second)) {
+            return true;
+        }
+    }
+
+    // 2. Skip reads if only EPOLLOUT fired and no disconnect/read flag is set
+    if ((events & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) == 0) {
+        return true;
+    }
+
+    // 3. Keep reading until the socket would block, closes, or fails
     while (true) {
-        auto read_result =
+        const auto connection_entry = client_connections_.find(client_fd);
+        if (connection_entry == client_connections_.end()) {
+            return true;
+        }
+        auto& connection = *connection_entry->second;
+        const SessionId session_id = connection.session_id_;
+        const auto read_result =
             readAvailableBytes(client_fd, connection.read_buffer_);
         if (!read_result.has_value()) {
-            client_connections_.erase(connection_entry);
+            removeClientConnection(client_fd);
             return std::unexpected(read_result.error());
         }
 
         if (read_result.value() == SocketReadStatus::bytes_read) {
-            dispatchCompleteFrames(connection.read_buffer_,
-                                   connection.session_id_, frame_handler);
+            if (!deliverBufferedFrames(client_fd, session_id, frame_handler)) {
+                return true;
+            }
             continue;
         }
         if (read_result.value() == SocketReadStatus::peer_closed ||
             hasDisconnectEvent(events)) {
-            client_connections_.erase(connection_entry);
+            removeClientConnection(client_fd);
         }
         return true;
     }
 }
 
-void Gateway::close() noexcept {
-    /* Closes every active client connection, epoll descriptor, and listener.
-     * Safe to call repeatedly without leaking or double-closing descriptors. */
+// --- Outbound flow ---
 
-    // 1. Drop client connections first so their sockets close cleanly
+bool Gateway::flushWriteBuffer(int client_fd, ClientConnection& connection) {
+    /* Sends queued outbound bytes non-blockingly and toggles EPOLLOUT as needed.
+     * Drops the connection and returns false on socket error. */
+    std::size_t sent_total = 0;
+    while (sent_total < connection.write_buffer_.size()) {
+        const ssize_t sent = ::send(
+            client_fd, connection.write_buffer_.data() + sent_total,
+            connection.write_buffer_.size() - sent_total, MSG_NOSIGNAL);
+        if (sent > 0) {
+            sent_total += static_cast<std::size_t>(sent);
+            continue;
+        }
+        if (sent == -1 && errno == EINTR) {
+            continue;
+        }
+        if (sent == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            break;
+        }
+        removeClientConnection(client_fd);
+        return false;
+    }
+
+    if (sent_total > 0) {
+        connection.write_buffer_.erase(
+            connection.write_buffer_.begin(),
+            connection.write_buffer_.begin() +
+                static_cast<Frame::difference_type>(sent_total));
+    }
+
+    const bool need_write = !connection.write_buffer_.empty();
+    if (need_write != connection.watching_write_) {
+        const std::uint32_t mask = need_write ? read_write_events : read_events;
+        if (!modifySocketEpollEvents(epoll_descriptor_, client_fd, mask)
+                 .has_value()) {
+            removeClientConnection(client_fd);
+            return false;
+        }
+        connection.watching_write_ = need_write;
+    }
+    return true;
+}
+
+bool Gateway::sendFrame(SessionId session_id,
+                        std::span<const std::uint8_t> frame) {
+    /* Buffers and flushes one response frame; disconnects slow overflowing clients. */
+    const auto fd_it = session_to_fd_.find(session_id);
+    if (fd_it == session_to_fd_.end()) {
+        return false;
+    }
+    const int client_fd = fd_it->second;
+    const auto conn_it = client_connections_.find(client_fd);
+    if (conn_it == client_connections_.end()) {
+        session_to_fd_.erase(fd_it);
+        return false;
+    }
+
+    auto& connection = *conn_it->second;
+    if (connection.write_buffer_.size() + frame.size() >
+        config_.max_write_buffer_bytes) {
+        removeClientConnection(client_fd);
+        return false;
+    }
+
+    connection.write_buffer_.insert(connection.write_buffer_.end(),
+                                    frame.begin(), frame.end());
+    return flushWriteBuffer(client_fd, connection);
+}
+
+void Gateway::closeSession(SessionId session_id) {
+    /* Closes and removes the client socket associated with session_id. */
+    const auto fd_it = session_to_fd_.find(session_id);
+    if (fd_it == session_to_fd_.end()) {
+        return;
+    }
+    removeClientConnection(fd_it->second);
+}
+
+void Gateway::close() noexcept {
+    /* Closes every active client connection, epoll descriptor, and listener. */
+    session_to_fd_.clear();
     client_connections_.clear();
 
-    // 2. Close the epoll descriptor if open
     if (epoll_descriptor_ != invalid_socket) {
         ::close(epoll_descriptor_);
         epoll_descriptor_ = invalid_socket;
     }
-
-    // 3. Close the listening socket if open
     if (listening_socket_ != invalid_socket) {
         ::close(listening_socket_);
         listening_socket_ = invalid_socket;

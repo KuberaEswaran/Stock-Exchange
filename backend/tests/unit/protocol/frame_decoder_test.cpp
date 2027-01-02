@@ -190,7 +190,97 @@ TEST(FrameDecoderTest, DecodeRandomByteVectorsDoesNotThrow) {
         }
 
         EXPECT_NO_THROW(static_cast<void>(decodeAddOrder(frame)));
+        EXPECT_NO_THROW(static_cast<void>(decodeRequest(frame)));
     }
+}
+
+TEST(FrameDecoderTest, DecodeValidCancelOrderMatchesGoldenVector) {
+    constexpr std::array<std::uint8_t, 28> cancel_frame{
+        0x00, 0x1A, 0x04, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    };
+
+    const auto result = decodeRequest(cancel_frame);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(std::holds_alternative<WireCancelOrderRequest>(*result));
+    const auto& cancel = std::get<WireCancelOrderRequest>(*result);
+    EXPECT_EQ(cancel.client_msg_seq, 2);
+    EXPECT_EQ(cancel.trader_id, 1);
+    EXPECT_EQ(cancel.order_id, 1);
+}
+
+TEST(FrameDecoderTest, DecodeCancelOrderWithWrongPayloadLengthPreservesSequence) {
+    Frame frame = make_frame_with_body_length(27);
+    frame[2] = static_cast<std::uint8_t>(MessageType::cancel_order);
+
+    const auto result = decodeRequest(frame);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, DecodeErrorCode::invalid_payload_length);
+    EXPECT_EQ(result.error().client_msg_seq, 0x1234);
+}
+
+TEST(FrameDecoderTest, DecodeValidModifyOrderMatchesGoldenVector) {
+    constexpr std::array<std::uint8_t, 49> modify_frame{
+        0x00, 0x2F, 0x05, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x41, 0x41, 0x50, 0x4C,
+        0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x64,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A,
+    };
+
+    const auto result = decodeRequest(modify_frame);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(std::holds_alternative<WireModifyOrderRequest>(*result));
+    const auto& modify = std::get<WireModifyOrderRequest>(*result);
+    EXPECT_EQ(modify.client_msg_seq, 3);
+    EXPECT_EQ(modify.trader_id, 1);
+    EXPECT_EQ(modify.order_id, 1);
+    EXPECT_EQ(modify.ticker, (TickerBytes{'A', 'A', 'P', 'L'}));
+    EXPECT_EQ(modify.side, WireSide::buy);
+    EXPECT_EQ(modify.new_price_ticks, 100);
+    EXPECT_EQ(modify.new_total_quantity, 10);
+}
+
+TEST(FrameDecoderTest, DecodeModifyOrderWithInvalidTickerOrSideFails) {
+    std::array<std::uint8_t, 49> bad_ticker{
+        0x00, 0x2F, 0x05, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        'a',  'A',  'P',  'L',
+        0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x64,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A,
+    };
+    const auto ticker_result = decodeRequest(bad_ticker);
+    ASSERT_FALSE(ticker_result.has_value());
+    EXPECT_EQ(ticker_result.error().code, DecodeErrorCode::invalid_ticker);
+    EXPECT_EQ(ticker_result.error().client_msg_seq, 9);
+
+    bad_ticker[28] = 'A';
+    bad_ticker[32] = 5;
+    const auto side_result = decodeRequest(bad_ticker);
+    ASSERT_FALSE(side_result.has_value());
+    EXPECT_EQ(side_result.error().code, DecodeErrorCode::invalid_side);
+    EXPECT_EQ(side_result.error().client_msg_seq, 9);
+}
+
+TEST(FrameDecoderTest, DecodeAddOrderRejectsCancelOrderFrameType) {
+    constexpr std::array<std::uint8_t, 28> cancel_frame{
+        0x00, 0x1A, 0x04, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    };
+    const auto result = decodeAddOrder(cancel_frame);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, DecodeErrorCode::invalid_message_type);
+    EXPECT_EQ(result.error().client_msg_seq, 2);
 }
 
 }  // namespace

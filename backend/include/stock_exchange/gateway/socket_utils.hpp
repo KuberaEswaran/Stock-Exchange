@@ -50,6 +50,8 @@ std::expected<OwnedSocket, GatewayError> createListeningSocket(
 std::expected<void, GatewayError> setNonBlocking(int socket_fd);
 std::expected<void, GatewayError> registerSocketWithEpoll(
     int epoll_descriptor, int socket_fd, std::uint32_t events);
+std::expected<void, GatewayError> modifySocketEpollEvents(
+    int epoll_descriptor, int socket_fd, std::uint32_t events);
 std::expected<OwnedSocket, GatewayError> registerListenerWithEpoll(
     int listening_socket);
 std::expected<std::uint16_t, GatewayError> extractPortFromAddress(

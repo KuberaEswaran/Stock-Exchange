@@ -5,11 +5,12 @@ The public matching-core C++ headers are located under
 under `backend/src/matching_core/`. Code should include public headers through
 paths such as `<stock_exchange/matching_core/order.hpp>`.
 
-> **Implementation status:** Tasks 17–18 updated the client encoder and
-> backend codecs for revised version 1 `AddOrder` (includes `TraderId`),
-> `Accepted` (includes `OrderId`), and `Rejected` (reason codes `1`–`14`).
-> `CancelOrder`, `ModifyOrder`, `Cancelled`, `Modified`, `TradeReport`, and the
-> gateway-to-matching-core connection remain **planned** (Tasks 19–23).
+> **Implementation status:** All revised version 1 request/response codecs,
+> `Sequencer`, `CommandJournal`, crash recovery, `ExchangePipeline` (Task 22),
+> `Gateway` outbound delivery, `SessionRouter`, `ExchangeServer`,
+> `server_main.cpp`, and client response receiving (Task 23) are implemented.
+> Trades for disconnected traders remain recorded in matching state and the
+> journal; live TCP `TradeReport` delivery is skipped while disconnected.
 
 ## 1. Wire protocol
 
@@ -35,11 +36,11 @@ paths such as `<stock_exchange/matching_core/order.hpp>`.
 | `1` | `AddOrder` | Request | 37 bytes | `47` (`00 2F`) | 49 bytes | Implemented (Tasks 17–18) |
 | `2` | `Accepted` | Response | 8 bytes | `18` (`00 12`) | 20 bytes | Implemented (Task 18) |
 | `3` | `Rejected` | Response | 1 byte | `11` (`00 0B`) | 13 bytes | Implemented (codes `1`–`14`, Task 18) |
-| `4` | `CancelOrder` | Request | 16 bytes | `26` (`00 1A`) | 28 bytes | Planned |
-| `5` | `ModifyOrder` | Request | 37 bytes | `47` (`00 2F`) | 49 bytes | Planned |
-| `6` | `Cancelled` | Response | 28 bytes | `38` (`00 26`) | 40 bytes | Planned |
-| `7` | `Modified` | Response | 44 bytes | `54` (`00 36`) | 56 bytes | Planned |
-| `8` | `TradeReport` | Response | 37 bytes | `47` (`00 2F`) | 49 bytes | Planned |
+| `4` | `CancelOrder` | Request | 16 bytes | `26` (`00 1A`) | 28 bytes | Implemented (Task 22) |
+| `5` | `ModifyOrder` | Request | 37 bytes | `47` (`00 2F`) | 49 bytes | Implemented (Task 22) |
+| `6` | `Cancelled` | Response | 28 bytes | `38` (`00 26`) | 40 bytes | Implemented (Task 22) |
+| `7` | `Modified` | Response | 44 bytes | `54` (`00 36`) | 56 bytes | Implemented (Task 22) |
+| `8` | `TradeReport` | Response | 37 bytes | `47` (`00 2F`) | 49 bytes | Implemented (Task 22) |
 
 ### Shared field encodings
 
@@ -56,7 +57,7 @@ paths such as `<stock_exchange/matching_core/order.hpp>`.
   authentication. `SessionId` identifies the TCP connection for response
   routing only and is never order identity or ownership.
 
-### Revised v1 request layouts (`AddOrder` implemented; cancel/modify planned)
+### Revised v1 request layouts (implemented)
 
 All requests start with `[0..1] length`, `[2] message_type`, `[3] version=1`,
 `[4..11] client_msg_seq`.
@@ -95,7 +96,7 @@ open quantity. `ticker` and `side` must match the existing order.
 | `33..40` | `new_price_ticks` | `i64` | 8 |
 | `41..48` | `new_total_quantity` | `u64` | 8 |
 
-### Revised v1 response layouts (`Accepted`/`Rejected` implemented; others planned)
+### Revised v1 response layouts (implemented)
 
 All responses start with `[0..1] length`, `[2] message_type`, `[3] version=1`,
 `[4..11] ref_msg_seq`.
@@ -277,8 +278,8 @@ TCP is a byte stream. One `recv` may return half a message or several messages. 
 
 ### Malformed input
 
-- For the implemented `AddOrder` decoder, the largest inbound message body
-  is `47` bytes (`AddOrder` and planned `ModifyOrder`).
+- For the implemented request decoder, the largest inbound message body
+  is `47` bytes (`AddOrder` and `ModifyOrder`).
 - A zero length, a length below the 10-byte message header, or a length above
   the active maximum inbound body length is not safely recoverable. Send
   `Rejected{MalformedRequest, ref_msg_seq=0}` and close the connection.
@@ -298,14 +299,16 @@ TCP is a byte stream. One `recv` may return half a message or several messages. 
 - Accept assigns a `SessionId` from a counter. It identifies the connection for
   response routing only; it is not order identity or ownership.
 - The client supplies a trusted, stable `TraderId`. Reconnecting with a new
-  `SessionId` must preserve the same trader ownership. This association is not
-  implemented in the current gateway path.
-- Required Tier 1 behavior, not yet implemented: closing a connection does not
-  cancel the trader's resting orders.
-- **Slow client policy:** if the write buffer passes its cap, disconnect that client. The engine never blocks on a slow reader.
+  `SessionId` preserves the same trader ownership (`SessionRouter` rebinds
+  routing only and never touches `matching_core`).
+- Closing a connection does not cancel the trader's resting orders. If a trade
+  executes while a trader is disconnected, the trade is still recorded in
+  `MatchingState` and the journal, and live TCP delivery is skipped.
+- **Slow client policy:** if the write buffer passes `max_write_buffer_bytes`
+  (default 1 MiB), disconnect that client. The engine never blocks on a slow
+  reader.
 - Output events carry a target `SessionId` and are routed to that connection.
-- Gateway does no business validation. The versioned `TraderId` wire contract
-  and gateway-to-engine adapter remain planned.
+- Gateway does no business validation.
 
 ## 3. Sequencer
 

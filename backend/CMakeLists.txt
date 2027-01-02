@@ -59,6 +59,36 @@ target_link_libraries(journal
         matching_core
 )
 
+add_library(exchange_app
+    src/app/symbol_table.cpp
+    src/app/exchange_pipeline.cpp
+    src/app/session_router.cpp
+    src/app/exchange_server.cpp
+)
+
+target_include_directories(exchange_app
+    PUBLIC
+        include
+)
+
+target_link_libraries(exchange_app
+    PUBLIC
+        gateway
+        wire_protocol
+        sequencer
+        journal
+        matching_core
+)
+
+add_executable(stock_exchange_server
+    src/server_main.cpp
+)
+
+target_link_libraries(stock_exchange_server
+    PRIVATE
+        exchange_app
+)
+
 add_executable(order_book_test
     tests/unit/matching_core/order_book_test.cpp
 )
@@ -193,3 +223,27 @@ target_link_libraries(recovery_test
 )
 
 gtest_discover_tests(recovery_test)
+
+add_executable(exchange_pipeline_test
+    tests/unit/app/exchange_pipeline_test.cpp
+)
+
+target_link_libraries(exchange_pipeline_test
+    PRIVATE
+        exchange_app
+        GTest::gtest_main
+)
+
+gtest_discover_tests(exchange_pipeline_test)
+
+add_executable(exchange_server_test
+    tests/unit/app/exchange_server_test.cpp
+)
+
+target_link_libraries(exchange_server_test
+    PRIVATE
+        exchange_app
+        GTest::gtest_main
+)
+
+gtest_discover_tests(exchange_server_test)

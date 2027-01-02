@@ -173,6 +173,19 @@ std::expected<void, GatewayError> registerSocketWithEpoll(
     return {};
 }
 
+std::expected<void, GatewayError> modifySocketEpollEvents(
+    int epoll_descriptor, int socket_fd, std::uint32_t events) {
+    /* Updates the watched epoll event mask for an already-registered socket. */
+    epoll_event socket_event{};
+    socket_event.events = events;
+    socket_event.data.fd = socket_fd;
+    if (epoll_ctl(epoll_descriptor, EPOLL_CTL_MOD, socket_fd,
+                  &socket_event) == -1) {
+        return std::unexpected(makeSocketError("epoll_ctl", errno));
+    }
+    return {};
+}
+
 std::expected<OwnedSocket, GatewayError> registerListenerWithEpoll(
     int listening_socket) {
     /* Switches the listener to non-blocking mode and registers it with epoll.

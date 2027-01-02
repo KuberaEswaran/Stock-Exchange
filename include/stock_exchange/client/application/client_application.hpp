@@ -12,7 +12,8 @@ public:
     ClientApplication(ClientOrderPipeline& order_pipeline,
                       TcpClient& tcp_client);
 
-    std::expected<void, TcpError> run();
+    // Sends one order frame and returns the complete response frame.
+    std::expected<BinaryFrame, TcpError> run();
 
 private:
     ClientOrderPipeline& order_pipeline;
