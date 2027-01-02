@@ -4,7 +4,9 @@ Follow `.github/copilot-instructions.md` as the source of truth for architecture
 
 ## Coding, Commenting, and Planning Style
 - One function, one job: keep coordinator functions short and split distinct steps into small single-purpose helpers.
-- Prefer plain, readable `if/else` logic over templates or premature abstractions when simpler.
+- Follow KISS without sacrificing code quality or robustness: keep code simple and direct while still validating inputs, handling real edge cases, and reporting errors cleanly.
+- Use the right C++ feature for the job (`std::visit` + `Overloaded` for variants, `switch` for enums, small templates/cursor helpers when they remove duplication or manual offsets) instead of forcing `if/else` everywhere.
+- Group headers and `.cpp` files in reading order by flow with short section comments (e.g., `// --- Write flow ---`, `// --- Replay flow ---`).
 - Use plain, meaningful names without unexplained jargon (e.g., `executeTrade` over `executeFill`, `traded_quantity` over `fill_quantity`, `waiting_order` over `resting`).
 - In `.cpp` files, start every function with a `/* ... */` comment **inside** the opening `{` explaining what it does (not above the signature). Match comment length to function size: 1 line for short/single-line functions, 2 lines for multi-step functions.
 - Inside multi-step functions, add numbered `// 1. ...`, `// 2. ...` comments grouped by phase (e.g., `// Validation`).
