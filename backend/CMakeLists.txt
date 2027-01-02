@@ -29,6 +29,36 @@ target_include_directories(wire_protocol
         include
 )
 
+add_library(sequencer
+    src/sequencer/sequencer.cpp
+)
+
+target_include_directories(sequencer
+    PUBLIC
+        include
+)
+
+target_link_libraries(sequencer
+    PUBLIC
+        matching_core
+)
+
+add_library(journal
+    src/journal/journal_record.cpp
+    src/journal/command_journal.cpp
+    src/journal/journal_recovery.cpp
+)
+
+target_include_directories(journal
+    PUBLIC
+        include
+)
+
+target_link_libraries(journal
+    PUBLIC
+        matching_core
+)
+
 add_executable(order_book_test
     tests/unit/matching_core/order_book_test.cpp
 )
@@ -122,3 +152,44 @@ target_link_libraries(frame_encoder_test
 )
 
 gtest_discover_tests(frame_encoder_test)
+
+add_executable(sequencer_test
+    tests/unit/sequencer/sequencer_test.cpp
+)
+
+target_link_libraries(sequencer_test
+    PRIVATE
+        sequencer
+        matching_core
+        GTest::gtest_main
+)
+
+gtest_discover_tests(sequencer_test)
+
+add_executable(journal_test
+    tests/unit/journal/journal_test.cpp
+)
+
+target_link_libraries(journal_test
+    PRIVATE
+        journal
+        sequencer
+        matching_core
+        GTest::gtest_main
+)
+
+gtest_discover_tests(journal_test)
+
+add_executable(recovery_test
+    tests/unit/journal/recovery_test.cpp
+)
+
+target_link_libraries(recovery_test
+    PRIVATE
+        journal
+        sequencer
+        matching_core
+        GTest::gtest_main
+)
+
+gtest_discover_tests(recovery_test)

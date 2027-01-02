@@ -39,9 +39,9 @@ end-to-end request path.
 - [x] Task 17: Encode configured TraderId on the client.
 - [x] Task 18: Decode TraderId in the backend wire request and update
   `Accepted`/`Rejected` codecs.
-- [ ] Task 19: Add the sequencer; capture arrival time once.
-- [ ] Task 20: Add the command journal and deterministic replay.
-- [ ] Task 21: Implement process-crash recovery and retry verification.
+- [x] Task 19: Add the sequencer; capture arrival time once.
+- [x] Task 20: Add the command journal and deterministic replay.
+- [x] Task 21: Implement process-crash recovery and retry verification.
 - [ ] Task 22: Map decoded requests into the backend pipeline.
 - [ ] Task 23: Complete response routing and end-to-end behavior.
 - [ ] Task 24: Add load tests and report benchmark results.
@@ -54,8 +54,8 @@ end-to-end request path.
 
 ## Checkpoint: Persistence and recovery
 
-- [ ] Journal replay matches live output.
-- [ ] Process-kill recovery and retry tests pass.
+- [x] Journal replay matches live output.
+- [x] Process-kill recovery and retry tests pass.
 
 ## Checkpoint: End-to-end and performance
 

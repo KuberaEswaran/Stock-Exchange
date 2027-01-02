@@ -315,58 +315,78 @@ TCP is a byte stream. One `recv` may return half a message or several messages. 
 
 ## 4. Journal
 
-Planned record fields; the layout is not finalized or implemented:
+Implemented in `backend/src/journal/` (Task 20); `kill -9` process-crash
+recovery tests (Task 21) and gateway wiring (Tasks 22–23) remain planned.
 
-| Field | Size |
-|---|---|
-| length | u16 |
-| seq | u64 |
-| timestamp | u64 |
-| trader_id | TBD |
-| session_id (optional) | TBD; routing metadata only |
-| client_msg_seq | u64 |
-| msg type | u8 |
-| payload | fixed per type |
-| crc32 | u32 |
+All integers are big-endian. `SessionId` is never stored as ownership or
+recovery identity; every command record carries `TraderId`.
 
-Each journaled order command must include `TraderId`. `SessionId`, if retained,
-is correlation or routing metadata only and must not determine ownership. The
-file header holds a format version and symbol table so replay uses the same
-symbols as the live run.
+**File header** (`12 + 4 * symbol_count` bytes):
+
+| Field | Size | Value |
+|---|---|---|
+| magic | 4 bytes | `"SEJL"` |
+| format_version | u32 | `1` |
+| symbol_count | u32 | number of registered symbols |
+| symbols | `symbol_count * 4` bytes | `SymbolId` values (`u32`) |
+
+**Record layout** (`2 + body_length + 4` bytes):
+
+| Field | Size | Notes |
+|---|---|---|
+| body_length | u16 | bytes after `body_length` and before `crc32` |
+| sequence | u64 | monotonic `SeqNo` from `Sequencer` |
+| timestamp | u64 | single arrival timestamp (data only) |
+| command_type | u8 | `1 = AddOrder`, `2 = CancelOrder`, `3 = ModifyOrder` |
+| payload | fixed per type | see below |
+| crc32 | u32 | IEEE 802.3 CRC-32 over `[body_length + body]` |
+
+**Command payloads:**
+
+- `AddOrder` (38 bytes, `body_length = 55`, total `61` bytes): `trader_id`
+  (`u64`), `client_order_id` (`u64`), `symbol` (`u32`), `side` (`u8`),
+  `type` (`u8`), `price` (`i64`), `quantity` (`u64`).
+- `CancelOrder` (16 bytes, `body_length = 33`, total `39` bytes): `trader_id`
+  (`u64`), `order_id` (`u64`).
+- `ModifyOrder` (37 bytes, `body_length = 54`, total `60` bytes): `trader_id`
+  (`u64`), `order_id` (`u64`), `symbol` (`u32`), `side` (`u8`), `new_price`
+  (`i64`), `new_total_quantity` (`u64`).
 
 ### Write path
 
-1. Sequencer stamps the command.
-2. Journal appends it.
-3. Engine processes it. The engine never sees a command that is not journaled.
+1. Sequencer stamps the command (`sequence`, `timestamp`).
+2. Journal encodes the record with CRC-32 and hands all bytes to the OS via
+   POSIX `write()` before returning success.
+3. Engine processes it. Append failures return `JournalError` and must not
+   produce success-shaped responses.
 
 ### Durability
 
-- Planned design: single append-only file, buffered writes, **no fsync per
-  order**.
-- Optional future group commit: fsync every N milliseconds.
-- Planned acknowledgement path hands the complete journal record to the OS
-  with `write()` before responding.
-- This targets process-crash recovery after the write handoff. Power loss or OS
-  crash may still lose the last few records.
-- Measure `fsync` cost separately. Do not claim per-order `fsync` durability or
-  throughput without benchmark evidence.
+- Single append-only file, direct POSIX `write()`, **no `fsync` per order**.
+- Optional future group commit: `fsync` every N milliseconds.
+- `CommandJournal::sync()` exposes explicit `fsync()` separately so its cost
+  can be measured independently of the normal write path.
+- This targets **process-crash recovery** after the `write()` handoff. Power
+  loss or OS crash may still lose the last few records.
 - Replication is out of Tier 1 scope.
 
 ### Replay
 
-- Read records in order and feed the engine with the stored `seq` and `timestamp`. The engine never reads a clock.
-- A half-written tail record fails the length or CRC check and is truncated. A CRC failure in the middle of the file is an ERROR.
-- Planned recovery restores remaining quantity, queue position, trader
-  ownership, and used `(TraderId, ClientOrderId)` keys.
-- Required recovery behavior, not yet implemented: do not synthesize order
-  cancellation for sessions that disappeared during restart. A reconnect uses
-  a new `SessionId` with the same `TraderId`.
-- Determinism check: hash of live trades equals hash of replayed trades.
+- Read records sequentially and feed the engine with the stored `sequence` and
+  `timestamp`. The engine never reads a clock.
+- An incomplete or bad last record sets `truncated_tail = true` and exposes
+  `valid_end_offset` for `CommandJournal::truncateToOffset()`. A corrupt record
+  in the middle of the file returns `JournalError`.
+- `replayIntoEngine()` registers header symbols and replays all valid records
+  in order; `hashTrades()` computes an FNV-1a 64-bit hash to check that live
+  and replayed trade outputs match.
+- Planned recovery verification (Task 21): `kill -9` restart tests confirming
+  remaining quantity, queue position, trader ownership, and reserved
+  `(TraderId, ClientOrderId)` keys without synthesizing cancels for dropped
+  sessions.
 
 ## 5. Open questions
 
-- Exact journal record field order and padding.
 - Group-commit interval, if used.
 - Future message-family frame limits and write-buffer cap values.
 - Whether partitions share one journal file or each have their own (current plan: each their own).
