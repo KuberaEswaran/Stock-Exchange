@@ -44,8 +44,8 @@ end-to-end request path.
 - [x] Task 21: Implement process-crash recovery and retry verification.
 - [x] Task 22: Map decoded requests into the backend pipeline.
 - [x] Task 23: Complete response routing and end-to-end behavior.
-- [ ] Task 24: Add load tests and report benchmark results.
-- [ ] Task 25: Update the README with verified behavior.
+- [x] Task 24: Add load tests and report benchmark results.
+- [x] Task 25: Update the README with verified behavior.
 
 ## Checkpoint: Matching correctness
 
@@ -61,6 +61,6 @@ end-to-end request path.
 
 - [x] Gateway routes requests and responses using TraderId for ownership and
   SessionId for response routing only.
-- [ ] Full tests pass and benchmark results include hardware, workload, build
+- [x] Full tests pass and benchmark results include hardware, workload, build
   type, and durability mode.
-- [ ] README reports only verified behavior.
+- [x] README reports only verified behavior.

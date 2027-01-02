@@ -1,63 +1,88 @@
-# Stock-Exchange
+# Mini Stock Exchange
 
-This project targets Linux. Daily development and testing run in WSL2 Ubuntu.
+C++23 stock exchange backend and CLI client built as a learning and portfolio
+project targeting Linux (developed and tested on WSL2 Ubuntu).
 
-## Source Layout
+## Architecture
 
-Public C++ headers are kept separate from implementation files:
+```text
+client (TCP)
+  -> Gateway (non-blocking epoll, length-prefixed frames, bounded write buffer)
+  -> ExchangeServer / SessionRouter (SessionId <-> TraderId for routing only)
+  -> ExchangePipeline
+       1. protocol::decodeRequest()    (syntax validation only)
+       2. SymbolTable                  ("AAPL" <-> SymbolId)
+       3. Sequencer::nextStamp()       (monotonic SeqNo + single arrival timestamp)
+       4. CommandJournal::append()     (CRC-32 record + POSIX write(), no fsync/order)
+       5. MatchingEngine               (pure price-time FIFO matching + OrderRecord ledger)
+       6. protocol::encode*            (reply to SessionId + two-sided TradeReports)
+```
+
+- **`matching_core`** is pure logic (no I/O, threads, logging, or clock calls).
+- **`protocol`** validates wire syntax only and depends on no other module.
+- **Ownership** uses trusted client-supplied `TraderId` and `(TraderId, ClientOrderId)` keys. `SessionId` is routing metadata only — disconnecting does not cancel open orders, and reconnecting on a new `SessionId` preserves ownership.
+- **Disconnected traders:** trades still execute and are recorded in `MatchingState` and the journal; live TCP `TradeReport` delivery is skipped while offline.
+- **Durability scope:** `write()` hands each journal record to the OS before responding. This targets **process-crash recovery** (`SIGKILL` tested); power-loss durability is not promised and per-order `fsync()` is not used.
+
+## Repository Layout
 
 ```text
 backend/
 ├── include/stock_exchange/
-│   ├── matching_core/
-│   └── protocol/
-├── src/
-│   ├── matching_core/
-│   └── protocol/
-└── tests/unit/
+│   ├── app/             # SymbolTable, ExchangePipeline, SessionRouter, ExchangeServer
+│   ├── gateway/         # Non-blocking epoll TCP gateway + bounded outbound write buffer
+│   ├── journal/         # CommandJournal, record codec, startup crash recovery
+│   ├── matching_core/   # OrderBook, MatchingEngine, domain types
+│   ├── protocol/        # Revised v1 wire codecs (Add/Cancel/Modify + responses + TradeReport)
+│   └── sequencer/       # Monotonic SeqNo + single arrival timestamp
+├── src/                 # Implementations + server_main.cpp
+├── benchmarks/          # exchange_benchmark.cpp (Release build only)
+└── tests/               # GoogleTest unit, differential, SIGKILL recovery, and E2E TCP tests
+include/stock_exchange/client/
+src/client/              # CLI order client + client_main.cpp
+tests/unit/client/
+docs/                    # protocol.md, design.md, testing_and_benchmarks.md
 ```
 
-Include public headers with the stable project path:
-
-```cpp
-#include <stock_exchange/matching_core/order.hpp>
-```
-
-Backend public headers and implementation files live under `backend/`.
-Client code and tests remain under `src/client/` and `tests/unit/client/`.
-
-## Build and Test
-
-Install the required Ubuntu tools:
+## Build and Test (WSL2 Ubuntu)
 
 ```bash
 sudo apt update
 sudo apt install -y build-essential cmake ninja-build gdb git
-```
 
-Configure a Linux Debug build:
-
-```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
-```
-
-Build incrementally:
-
-```bash
 cmake --build build -j"$(nproc)"
-```
-
-Run the unit tests:
-
-```bash
 ctest --test-dir build --output-on-failure
 ```
 
-Run the client executable:
+Run server and client:
 
 ```bash
+./build/backend/stock_exchange_server
 ./build/stock_exchange_client
 ```
 
+## Verification Highlights
+
+- **153 GoogleTest cases** covering order book, matching rules, rejections, differential testing against a linear-scan reference matcher (`ReferenceMatcher`), wire codecs, sequencer, journal CRC/replay/tail truncation, `fork()` + `SIGKILL` crash recovery, `ExchangePipeline`, and end-to-end TCP server flows.
+- **ThreadSanitizer:** `exchange_server_test` (including 6 concurrent traders) passed `4/4` with zero data races under `-fsanitize=thread`.
+
+## Release Benchmark Baseline
+
+Measured on **12th Gen Intel Core i5-12500H** (16 logical CPUs, 7.6 GiB RAM, `Linux 6.18.33.2-microsoft-standard-WSL2`, GCC `15.2.0`, `-DCMAKE_BUILD_TYPE=Release`). Target: ≥ 100,000 orders/s.
+
+| Level | Durability | Orders | Throughput | p50 | p99 | p99.9 | max |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `engine_only` | none (RAM) | 100,000 | **1,272,902 orders/s** | 331 ns | 2,821 ns | 17,488 ns | 10.42 ms |
+| `full_pipeline` | `write()` (no `fsync`) | 100,000 | **403,249 orders/s** | 1,938 ns | 4,790 ns | 35,034 ns | 12.64 ms |
+| `journal_only` | `write()` + `fsync()` | 1,000 | 607,287 orders/s | 1,507 ns | 2,855 ns | 17,417 ns | 54.82 us |
+
+Full details, caveats (single-threaded closed-loop measurement; WSL2 `/tmp` does not reflect bare-metal disk `fsync()`), and reproducible commands are in [docs/testing_and_benchmarks.md](docs/testing_and_benchmarks.md).
+
+## Documentation
+
+- [docs/protocol.md](docs/protocol.md) — Revised v1 wire format, gateway rules, sequencer, and journal format
+- [docs/design.md](docs/design.md) — Protocol versioning and `TraderId` vs. `SessionId` design decisions
+- [docs/testing_and_benchmarks.md](docs/testing_and_benchmarks.md) — Testing strategy and benchmark results
+
 Do not reuse a build directory generated by Windows CMake or MinGW.
-Docker is reserved for deployment images and integration testing.

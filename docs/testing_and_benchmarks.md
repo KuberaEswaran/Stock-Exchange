@@ -56,11 +56,36 @@ At least 100,000 orders per second sustained, with latency numbers.
 
 No optimization without a benchmark number. Candidates only after a profile points at them: flat-array book, memory pools, core pinning.
 
-### Results table (fill in)
+### Results table (verified Release baseline)
 
-| Date | Build | Level | Orders/sec | p50 | p99 | p99.9 | max | Change |
-|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | baseline |
+Environment:
+- **Date:** 2027-01-02
+- **Build:** `Release` (`cmake -S . -B /tmp/stock_exchange_release -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/stock_exchange_release --target exchange_benchmark -j4`)
+- **CPU:** 12th Gen Intel(R) Core(TM) i5-12500H (16 logical CPUs)
+- **RAM:** 7.6 GiB (WSL2)
+- **OS:** `Linux 6.18.33.2-microsoft-standard-WSL2`
+- **Compiler:** `c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0`
+- **Workload:** 10,000 warmup orders then 100,000 alternating buy/sell limit orders on symbol `1` (`AAPL`), prices `98..102`, qty `5`, 10 traders; `journal_only` ran 1,000 records on `/tmp`.
+
+| Date | Build | Level | Durability | Orders/sec | p50 | p99 | p99.9 | max | Notes |
+|---|---|---|---|---:|---:|---:|---:|---:|---|
+| 2027-01-02 | Release | `engine_only` | none (RAM) | 1,272,902 | 331 ns | 2,821 ns | 17,488 ns | 10.42 ms | In-memory matching only |
+| 2027-01-02 | Release | `full_pipeline` | `write()` (no `fsync`) | 403,249 | 1,938 ns | 4,790 ns | 35,034 ns | 12.64 ms | Decode + stamp + journal + match + encode |
+| 2027-01-02 | Release | `journal_only` | `write()` + `fsync()` | 607,287 | 1,507 ns | 2,855 ns | 17,417 ns | 54.82 us | 1,000 records on WSL2 `/tmp` |
+
+> **Limitations:** These are single-threaded closed-loop measurements sorted with
+> `std::sort` (not open-loop HdrHistogram TCP load). WSL2 `/tmp` does not reflect
+> bare-metal SSD/NVMe `fsync()` latency, so do not extrapolate `journal_only`
+> `fsync()` numbers to physical-disk durability. Max spikes (~10–13 ms) reflect
+> occasional container/allocator/OS pauses during 100k-order runs.
+
+Reproduce:
+
+```bash
+cmake -S . -B /tmp/stock_exchange_release -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/stock_exchange_release --target exchange_benchmark -j"$(nproc)"
+/tmp/stock_exchange_release/backend/exchange_benchmark
+```
 
 ## 3. Sanitizers
 

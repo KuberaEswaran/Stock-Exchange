@@ -247,3 +247,12 @@ target_link_libraries(exchange_server_test
 )
 
 gtest_discover_tests(exchange_server_test)
+
+add_executable(exchange_benchmark
+    benchmarks/exchange_benchmark.cpp
+)
+
+target_link_libraries(exchange_benchmark
+    PRIVATE
+        exchange_app
+)
